@@ -33,6 +33,8 @@ class AirPodsMonitorService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val playPauseEngine = PlayPauseEngine()
     private var isScanning = false
+    private var lastPacketMs = 0L
+    private var scanStartedMs = 0L
     private var lastPopupMs = 0L
     private var wasLidOpen = false
     private var notifiedFull = false
@@ -55,6 +57,20 @@ class AirPodsMonitorService : Service() {
         }
     }
 
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            val now = System.currentTimeMillis()
+            val stale = isScanning && (now - lastPacketMs > 15_000L) && (now - scanStartedMs > 15_000L)
+            val aged = isScanning && (now - scanStartedMs > 12 * 60_000L)
+            if (stale || aged) {
+                stopBleScan()
+                handler.postDelayed({ if (isRunning) startBleScan() }, 300L)
+            }
+            handler.postDelayed(this, 10_000L)
+        }
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -71,10 +87,12 @@ class AirPodsMonitorService : Service() {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else startForeground(NOTIF_ID, n)
         startBleScan()
+        handler.removeCallbacks(watchdogRunnable)
+        handler.postDelayed(watchdogRunnable, 10_000L)
         return START_STICKY
     }
 
-    override fun onDestroy() { stopBleScan(); isRunning = false; super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(watchdogRunnable); stopBleScan(); isRunning = false; super.onDestroy() }
 
     private fun handleResult(r: ScanResult) {
         if (r.rssi < -82) return
@@ -84,6 +102,7 @@ class AirPodsMonitorService : Service() {
 
         if (parsed.caseBattery >= 0) lastKnownCaseBattery = parsed.caseBattery
         val state = if (parsed.caseBattery < 0 && lastKnownCaseBattery >= 0) parsed.copy(caseBattery = lastKnownCaseBattery) else parsed
+        lastPacketMs = System.currentTimeMillis()
         hitCount++; latestState = state
 
         handleInEar(state, r.timestampNanos)
@@ -178,6 +197,7 @@ class AirPodsMonitorService : Service() {
             .setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 200L else 0L).build()
         scanner.startScan(filters, settings, scanCallback)
         isScanning = true
+        scanStartedMs = System.currentTimeMillis()
         handler.postDelayed(flushRunnable, 200L)
     }
 
