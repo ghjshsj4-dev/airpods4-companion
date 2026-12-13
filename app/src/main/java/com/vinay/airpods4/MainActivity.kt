@@ -14,7 +14,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,20 +28,20 @@ import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.lsposed.hiddenapibypass.HiddenApiBypass
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var logView: TextView
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
     private val logBuilder = StringBuilder()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            HiddenApiBypass.addHiddenApiExemptions("L")
+            try {
+                HiddenApiBypass.addHiddenApiExemptions("L")
+            } catch (_: Throwable) {}
         }
 
         val root = LinearLayout(this).apply {
@@ -57,7 +56,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "AirPods 4 Hardware Probe"
+            text = "AirPods 4 Probe v0.2"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -87,15 +86,13 @@ class MainActivity : AppCompatActivity() {
         btnRow.addView(copyBtn)
 
         logView = TextView(this).apply {
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#E0E0E0"))
-            text = "1. Connect your AirPods 4\n2. Open the case lid nearby\n3. Tap 'Run Full Probe'"
+            text = "Make sure AirPods 4 are CONNECTED to Bluetooth (and lid open or buds out), then tap 'Run Full Probe'."
         }
 
-        val scroll = ScrollView(this).apply {
-            addView(logView)
-        }
+        val scroll = ScrollView(this).apply { addView(logView) }
 
         root.addView(title)
         root.addView(btnRow)
@@ -111,10 +108,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hasPermissions(): Boolean {
-        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms.add(Manifest.permission.BLUETOOTH_SCAN)
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         val missing = perms.filter {
             ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -131,58 +130,38 @@ class MainActivity : AppCompatActivity() {
         if (req == 101 && res.all { it == PackageManager.PERMISSION_GRANTED }) {
             startProbe()
         } else {
-            log("ERROR: Bluetooth & Location permissions are required.")
+            log("ERROR: Bluetooth permissions denied.")
         }
     }
 
     private fun startProbe() {
         if (!hasPermissions()) return
         logBuilder.clear()
-        log("=== AirPods 4 Hardware Probe ===")
-        log("Device: ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-
-        probeSpatializer()
+        log("=== AirPods 4 Probe v0.2 ===")
+        log("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         probeBle()
         probeL2cap()
     }
 
-    private fun probeSpatializer() {
-        log("\n--- [3] Spatial Audio / Dolby ---")
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
-            val sp = am.spatializer
-            log("Spatializer Available: ${sp.isAvailable}")
-            log("Spatializer Enabled: ${sp.isEnabled}")
-            log("Immersive Level: ${sp.immersiveAudioLevel}")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                log("OS HeadTracker Available: ${sp.isHeadTrackerAvailable}")
-            }
-        }
-        val dolbyPkgs = listOf("com.dolby.daxappui", "com.motorola.dolby.dolbyui")
-        val found = dolbyPkgs.filter {
-            try { packageManager.getPackageInfo(it, 0); true } catch (_: Exception) { false }
-        }
-        log("Dolby Packages: ${if (found.isEmpty()) "None detected" else found.joinToString()}")
-    }
-
     @SuppressLint("MissingPermission")
     private fun probeBle() {
-        log("\n--- [1] Tier 1: BLE Broadcast (5s scan) ---")
+        log("\n--- [1] BLE Scan (6s) ---")
         val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val scanner = bm.adapter?.bluetoothLeScanner
         if (scanner == null) {
-            log("BLE FAIL: Bluetooth is OFF or scanner unavailable.")
+            log("BLE FAIL: Bluetooth OFF or no scanner.")
             return
         }
 
-        var foundApple = false
+        val seen = mutableSetOf<String>()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val data = result.scanRecord?.getManufacturerSpecificData(0x004C) ?: return
-                if (data.size >= 27 && data[0] == 0x07.toByte() && data[1] == 0x19.toByte()) {
-                    if (!foundApple) {
-                        foundApple = true
-                        val hex = data.joinToString(" ") { "%02X".format(it) }
+                val hex = data.joinToString(" ") { "%02X".format(it) }
+                val key = "${data.size}:${hex.take(14)}"
+                if (seen.add(key) && seen.size <= 6) {
+                    log("Apple BLE (len=${data.size}, RSSI=${result.rssi}): $hex")
+                    if (data.size >= 27 && data[0] == 0x07.toByte() && data[1] == 0x19.toByte()) {
                         val modelId = "%02X%02X".format(data[3], data[4])
                         val flip = (data[5].toInt() and 0x20) != 0
                         val b6 = data[6].toInt() and 0xFF
@@ -191,11 +170,12 @@ class MainActivity : AppCompatActivity() {
                         val rightRaw = if (flip) ((b6 shr 4) and 0x0F) else (b6 and 0x0F)
                         val caseRaw = b7 and 0x0F
                         val fmt = { v: Int -> when { v == 15 -> "N/A"; v >= 10 -> "100%"; else -> "${v * 10 + 5}%" } }
-                        log("BLE PASS! RSSI=${result.rssi} Model=0x$modelId")
-                        log("Decoded -> L:${fmt(leftRaw)} R:${fmt(rightRaw)} Case:${fmt(caseRaw)}")
-                        log("Raw Hex: $hex")
+                        log("  -> DECODED Model=0x$modelId L:${fmt(leftRaw)} R:${fmt(rightRaw)} Case:${fmt(caseRaw)}")
                     }
                 }
+            }
+            override fun onScanFailed(errorCode: Int) {
+                log("BLE Scan Failed! errorCode=$errorCode")
             }
         }
 
@@ -203,67 +183,76 @@ class MainActivity : AppCompatActivity() {
         scanner.startScan(null, settings, callback)
         mainHandler.postDelayed({
             try { scanner.stopScan(callback) } catch (_: Exception) {}
-            if (!foundApple) log("BLE: No AirPods packet seen in 5s (open lid or move closer).")
-        }, 5000)
+            log("BLE Scan done. Unique Apple packets seen: ${seen.size}")
+        }, 6000)
     }
 
     @SuppressLint("MissingPermission")
     private fun probeL2cap() {
-        executor.execute {
-            log("\n--- [2] Tier 2: Rootless L2CAP (PSM 0x1001) ---")
-            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            val bonded = bm.adapter?.bondedDevices ?: emptySet()
-            log("Paired devices: ${bonded.joinToString { it.name ?: it.address }}")
+        Thread {
+            try {
+                log("\n--- [2] Tier 2: Rootless L2CAP (PSM 0x1001) ---")
+                val l2capMethods = BluetoothDevice::class.java.declaredMethods
+                    .filter { it.name.contains("l2cap", ignoreCase = true) }
+                    .map { "${it.name}(${it.parameterTypes.joinToString { p -> p.simpleName }})" }
+                log("OS L2CAP methods: ${l2capMethods.joinToString(", ")}")
 
-            val airpods = bonded.firstOrNull {
-                val n = it.name ?: ""
-                n.contains("AirPods", ignoreCase = true) || n.contains("Pod", ignoreCase = true)
-            }
-            if (airpods == null) {
-                log("L2CAP SKIP: No paired device with 'AirPods' in its name found.")
-                return@execute
-            }
+                val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                val bonded = bm.adapter?.bondedDevices ?: emptySet()
+                log("Paired (${bonded.size}): ${bonded.joinToString { "${it.name} [${it.address}]" }}")
 
-            log("Target: ${airpods.name} (${airpods.address})")
-            val methods = listOf("createL2capSocket", "createInsecureL2capSocket")
-            for (methodName in methods) {
-                var socket: BluetoothSocket? = null
-                try {
-                    log("Trying $methodName(0x1001)...")
-                    val m = BluetoothDevice::class.java.getMethod(methodName, Int::class.javaPrimitiveType)
-                    socket = m.invoke(airpods, 0x1001) as BluetoothSocket
-                    socket.connect()
-                    log("SOCKET CONNECTED via $methodName!")
-
-                    val handshake = byteArrayOf(
-                        0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00,
-                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-                    )
-                    socket.outputStream.write(handshake)
-                    socket.outputStream.flush()
-                    log("Sent AAP handshake, waiting 2s for reply...")
-
-                    val sRef = socket
-                    mainHandler.postDelayed({ try { sRef.close() } catch (_: Exception) {} }, 2500)
-
-                    val buf = ByteArray(512)
-                    val n = socket.inputStream.read(buf)
-                    if (n > 0) {
-                        val resp = buf.copyOf(n).joinToString(" ") { "%02X".format(it) }
-                        log("L2CAP PASS! Received $n bytes:")
-                        log(resp)
-                        return@execute
-                    } else {
-                        log("Connected, but 0 bytes received.")
-                    }
-                } catch (e: Exception) {
-                    val cause = e.cause ?: e
-                    log("$methodName failed: ${cause.javaClass.simpleName}: ${cause.message}")
-                } finally {
-                    try { socket?.close() } catch (_: Exception) {}
+                val airpods = bonded.firstOrNull {
+                    val n = it.name ?: ""
+                    n.contains("AirPods", ignoreCase = true) || n.contains("Pod", ignoreCase = true)
                 }
+                if (airpods == null) {
+                    log("L2CAP SKIP: No paired device containing 'AirPods' or 'Pod' found.")
+                    return@Thread
+                }
+
+                log("Testing target: ${airpods.name}")
+                for (methodName in listOf("createL2capSocket", "createInsecureL2capSocket")) {
+                    var socket: BluetoothSocket? = null
+                    try {
+                        log("Calling $methodName(0x1001)...")
+                        val m = BluetoothDevice::class.java.getDeclaredMethod(methodName, Int::class.javaPrimitiveType)
+                        m.isAccessible = true
+                        socket = m.invoke(airpods, 0x1001) as BluetoothSocket
+                        log("Socket object created, connecting...")
+                        socket.connect()
+                        log("CONNECTED via $methodName!")
+
+                        val handshake = byteArrayOf(
+                            0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00,
+                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+                        )
+                        socket.outputStream.write(handshake)
+                        socket.outputStream.flush()
+                        log("Handshake sent! Waiting 2.5s for reply...")
+
+                        val sRef = socket
+                        mainHandler.postDelayed({ try { sRef.close() } catch (_: Exception) {} }, 2500)
+
+                        val buf = ByteArray(512)
+                        val n = socket.inputStream.read(buf)
+                        if (n > 0) {
+                            val resp = buf.copyOf(n).joinToString(" ") { "%02X".format(it) }
+                            log("L2CAP PASS! Received $n bytes:\n$resp")
+                            return@Thread
+                        } else {
+                            log("Connected but 0 bytes received.")
+                        }
+                    } catch (t: Throwable) {
+                        val c = t.cause ?: t
+                        log("$methodName failed: ${c.javaClass.simpleName}: ${c.message}")
+                    } finally {
+                        try { socket?.close() } catch (_: Exception) {}
+                    }
+                }
+                log("L2CAP RESULT: Blocked on this OS build.")
+            } catch (t: Throwable) {
+                log("L2CAP THREAD ERROR: ${t.javaClass.simpleName}: ${t.message}")
             }
-            log("L2CAP RESULT: Blocked on this OS build (Tier 1 BLE mode will be used).")
-        }
+        }.start()
     }
 }
