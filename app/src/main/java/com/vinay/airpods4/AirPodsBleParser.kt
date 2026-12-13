@@ -13,12 +13,21 @@ data class AirPodsState(
     val rightInEar: Boolean,
     val leftIsMic: Boolean,
     val rssi: Int,
-    val rawHex: String
-)
+    val rawHex: String,
+    val caseLidOpen: Boolean = false,
+    val caseLidClosed: Boolean = false
+) {
+    val inEarCount: Int
+        get() = (if (leftInEar) 1 else 0) + (if (rightInEar) 1 else 0)
+    val bothInEar: Boolean
+        get() = leftInEar && rightInEar
+}
 
 object AirPodsBleParser {
     const val APPLE_COMPANY_ID = 0x004C
     const val MESSAGE_LENGTH = 27
+
+    private fun Int.isBitSet(bit: Int): Boolean = ((this shr bit) and 1) == 1
 
     fun parse(data: ByteArray, rssi: Int): AirPodsState? {
         if (data.size < MESSAGE_LENGTH) return null
@@ -34,37 +43,53 @@ object AirPodsBleParser {
             else -> "AirPods ($modelHex)"
         }
 
-        val statusByte = data[5].toInt() and 0xFF
-        val batteryByte = data[6].toInt() and 0xFF
-        val chargeCaseByte = data[7].toInt() and 0xFF
-        val isFlipped = (statusByte and 0x20) != 0
+        val status = data[5].toInt() and 0xFF
+        val battery = data[6].toInt() and 0xFF
+        val chargeCase = data[7].toInt() and 0xFF
+        val lidByte = data[8].toInt() and 0xFF
 
-        val primaryBatRaw = (batteryByte shr 4) and 0x0F
-        val secondaryBatRaw = batteryByte and 0x0F
-        val caseBatRaw = chargeCaseByte and 0x0F
+        val areValuesFlipped = !status.isBitSet(5)
+        val isThisPodInCase = status.isBitSet(6)
+        val isOnePodInCase = status.isBitSet(4)
+        val areBothPodsInCase = status.isBitSet(2)
 
-        val chargeFlags = (chargeCaseByte shr 4) and 0x0F
-        val primaryCharging = (chargeFlags and 0x01) != 0
-        val secondaryCharging = (chargeFlags and 0x02) != 0
-        val caseCharging = (chargeFlags and 0x04) != 0
+        val lowerBat = battery and 0x0F
+        val upperBat = (battery shr 4) and 0x0F
+        val leftBatRaw = if (areValuesFlipped) upperBat else lowerBat
+        val rightBatRaw = if (areValuesFlipped) lowerBat else upperBat
+        val caseBatRaw = chargeCase and 0x0F
 
-        val primaryInEar = (statusByte and 0x02) != 0
-        val secondaryInEar = (statusByte and 0x08) != 0
+        val flags = (chargeCase shr 4) and 0x0F
+        val leftCharging = if (areValuesFlipped) flags.isBitSet(1) else flags.isBitSet(0)
+        val rightCharging = if (areValuesFlipped) flags.isBitSet(0) else flags.isBitSet(1)
+        val caseCharging = flags.isBitSet(2)
+
+        val inEarFlipped = areValuesFlipped xor isThisPodInCase
+        val leftInEar = if (inEarFlipped) status.isBitSet(3) else status.isBitSet(1)
+        val rightInEar = if (inEarFlipped) status.isBitSet(1) else status.isBitSet(3)
+        val leftIsMic = status.isBitSet(5) xor isThisPodInCase
+
+        val hasCaseContext = isThisPodInCase || isOnePodInCase || areBothPodsInCase
+        val lidReliable = isThisPodInCase || areBothPodsInCase
+        val caseLidOpen = hasCaseContext && lidReliable && !lidByte.isBitSet(3)
+        val caseLidClosed = hasCaseContext && lidReliable && lidByte.isBitSet(3)
 
         return AirPodsState(
             modelName = modelName,
             modelHex = modelHex,
-            leftBattery = decodeBattery(if (isFlipped) secondaryBatRaw else primaryBatRaw),
-            rightBattery = decodeBattery(if (isFlipped) primaryBatRaw else secondaryBatRaw),
+            leftBattery = decodeBattery(leftBatRaw),
+            rightBattery = decodeBattery(rightBatRaw),
             caseBattery = decodeBattery(caseBatRaw),
-            leftCharging = if (isFlipped) secondaryCharging else primaryCharging,
-            rightCharging = if (isFlipped) primaryCharging else secondaryCharging,
+            leftCharging = leftCharging,
+            rightCharging = rightCharging,
             caseCharging = caseCharging,
-            leftInEar = if (isFlipped) secondaryInEar else primaryInEar,
-            rightInEar = if (isFlipped) primaryInEar else secondaryInEar,
-            leftIsMic = !isFlipped,
+            leftInEar = leftInEar,
+            rightInEar = rightInEar,
+            leftIsMic = leftIsMic,
             rssi = rssi,
-            rawHex = data.joinToString(" ") { "%02X".format(it) }
+            rawHex = data.joinToString(" ") { "%02X".format(it) },
+            caseLidOpen = caseLidOpen,
+            caseLidClosed = caseLidClosed
         )
     }
 

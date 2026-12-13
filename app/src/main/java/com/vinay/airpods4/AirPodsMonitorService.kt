@@ -31,28 +31,18 @@ class AirPodsMonitorService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val playPauseEngine = PlayPauseEngine()
     private var isScanning = false
-    private var lastInEarCount: Int? = null
-    private var lastMediaTriggerMs = 0L
-    private var pausedByUs = false
     private var lastPopupMs = 0L
-    private var wasCaseVisible = false
+    private var wasLidOpen = false
     private var notifiedFull = false
     private var notifiedLowCase = false
+    private var lastUiSignature = ""
+    private var lastUiUpdateMs = 0L
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(t: Int, r: ScanResult) = handleResult(r)
         override fun onBatchScanResults(rs: MutableList<ScanResult>) { rs.forEach { handleResult(it) } }
-    }
-
-    private val flushRunnable = object : Runnable {
-        @SuppressLint("MissingPermission")
-        override fun run() {
-            if (!isScanning) return
-            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            try { bm.adapter?.bluetoothLeScanner?.flushPendingScanResults(scanCallback) } catch (_: Exception) {}
-            handler.postDelayed(this, 250L)
-        }
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -77,33 +67,36 @@ class AirPodsMonitorService : Service() {
     override fun onDestroy() { stopBleScan(); isRunning = false; super.onDestroy() }
 
     private fun handleResult(r: ScanResult) {
+        if (r.rssi < -82) return
         val data = r.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
         val parsed = AirPodsBleParser.parse(data, r.rssi) ?: return
+        if (parsed.modelHex != "1920") return
+
         if (parsed.caseBattery >= 0) lastKnownCaseBattery = parsed.caseBattery
         val state = if (parsed.caseBattery < 0 && lastKnownCaseBattery >= 0) parsed.copy(caseBattery = lastKnownCaseBattery) else parsed
         hitCount++; latestState = state
-        handleInEar(state)
+
+        handleInEar(state, r.timestampNanos)
         handleLidPopup(parsed)
         handleBatteryAlerts(state)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(state))
-        AirPodsWidgetProvider.updateAll(this, state)
+
+        val sig = "${state.leftBattery}:${state.rightBattery}:${state.caseBattery}:${state.leftCharging}:${state.rightCharging}:${state.caseCharging}"
+        val now = System.currentTimeMillis()
+        if (sig != lastUiSignature || now - lastUiUpdateMs >= 5000L) {
+            lastUiSignature = sig; lastUiUpdateMs = now
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(state))
+            AirPodsWidgetProvider.updateAll(this, state)
+        }
         handler.post { onStateUpdate?.invoke(state) }
     }
 
-    private fun handleInEar(s: AirPodsState) {
+    private fun handleInEar(s: AirPodsState, timestampNanos: Long) {
         if (!getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_PAUSE, true)) return
-        val count = (if (s.leftInEar) 1 else 0) + (if (s.rightInEar) 1 else 0)
-        val prev = lastInEarCount
-        if (prev == null) { lastInEarCount = count; return }
-        if (count == prev) return
-        val now = System.currentTimeMillis()
-        if (now - lastMediaTriggerMs < 1200L) return
-        lastInEarCount = count
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (count < prev && am.isMusicActive) {
-            sendKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE); pausedByUs = true; lastMediaTriggerMs = now
-        } else if (count > prev && pausedByUs && !am.isMusicActive) {
-            sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY); pausedByUs = false; lastMediaTriggerMs = now
+        when (playPauseEngine.evaluate(s.inEarCount, timestampNanos, am.isMusicActive)) {
+            MediaAction.PAUSE -> sendKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE)
+            MediaAction.PLAY -> sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY)
+            MediaAction.NONE -> {}
         }
     }
 
@@ -115,13 +108,13 @@ class AirPodsMonitorService : Service() {
 
     private fun handleLidPopup(raw: AirPodsState) {
         if (!getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_LID_POPUP, true)) return
-        val visible = raw.caseBattery >= 0 && raw.rssi >= -68
+        val lidOpenNow = raw.caseLidOpen && raw.rssi >= -70
         val now = System.currentTimeMillis()
-        if (visible && !wasCaseVisible && (now - lastPopupMs > 15_000L)) {
+        if (lidOpenNow && !wasLidOpen && (now - lastPopupMs > 12_000L)) {
             lastPopupMs = now
             if (Settings.canDrawOverlays(this)) LidPopupOverlay.show(this, raw)
         }
-        wasCaseVisible = visible
+        wasLidOpen = lidOpenNow
     }
 
     private fun handleBatteryAlerts(s: AirPodsState) {
@@ -167,21 +160,19 @@ class AirPodsMonitorService : Service() {
         val mask = ByteArray(AirPodsBleParser.MESSAGE_LENGTH).apply { this[0] = 1; this[1] = 1 }
         val filter = ScanFilter.Builder().setManufacturerData(AirPodsBleParser.APPLE_COMPANY_ID, mfg, mask).build()
         val filters = if (adapter.isOffloadedFilteringSupported) listOf(filter) else emptyList()
-        val delayMs = if (adapter.isOffloadedScanBatchingSupported) 250L else 0L
         val settings = ScanSettings.Builder()
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(delayMs).build()
+            .setReportDelay(0L).build()
         scanner.startScan(filters, settings, scanCallback)
         isScanning = true
-        handler.postDelayed(flushRunnable, 250L)
     }
 
     @SuppressLint("MissingPermission")
     private fun stopBleScan() {
-        if (!isScanning) return; isScanning = false; handler.removeCallbacks(flushRunnable)
+        if (!isScanning) return; isScanning = false
         try { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
     }
 }
