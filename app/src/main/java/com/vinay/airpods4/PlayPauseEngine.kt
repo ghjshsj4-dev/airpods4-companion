@@ -20,7 +20,7 @@ class PlayPauseEngine {
         }
 
         // Ignore brief sensor/audio-buffer settle window right after we trigger pause/play
-        if (nowMs - lastActionAtMs < 1000L) return MediaAction.NONE
+        if (nowMs - lastActionAtMs < 600L) return MediaAction.NONE
 
         if (inEarCount == prev) return MediaAction.NONE
 

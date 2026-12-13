@@ -15,7 +15,9 @@ data class AirPodsState(
     val rssi: Int,
     val rawHex: String,
     val caseLidOpen: Boolean = false,
-    val caseLidClosed: Boolean = false
+    val caseLidClosed: Boolean = false,
+    val isDecrypted: Boolean = false,
+    val isIrkMatched: Boolean = false
 ) {
     val inEarCount: Int
         get() = (if (leftInEar) 1 else 0) + (if (rightInEar) 1 else 0)
@@ -29,7 +31,7 @@ object AirPodsBleParser {
 
     private fun Int.isBitSet(bit: Int): Boolean = ((this shr bit) and 1) == 1
 
-    fun parse(data: ByteArray, rssi: Int): AirPodsState? {
+    fun parse(data: ByteArray, rssi: Int, encKey: ByteArray? = null, irkMatched: Boolean = false): AirPodsState? {
         if (data.size < MESSAGE_LENGTH) return null
         if (data[0] != 0x07.toByte() || data[1] != 25.toByte()) return null
         if (data[2] != 0x01.toByte()) return null
@@ -74,22 +76,29 @@ object AirPodsBleParser {
         val caseLidOpen = hasCaseContext && lidReliable && !lidByte.isBitSet(3)
         val caseLidClosed = hasCaseContext && lidReliable && lidByte.isBitSet(3)
 
+        val dec = encKey?.let { BleKeyCrypto.decryptPrivatePayload(data, it) }
+        val lp = dec?.let { BleKeyCrypto.readBattery(it, if (areValuesFlipped) 2 else 1) }
+        val rp = dec?.let { BleKeyCrypto.readBattery(it, if (areValuesFlipped) 1 else 2) }
+        val cp = dec?.let { BleKeyCrypto.readBattery(it, 3) }
+        val isDec = lp != null || rp != null || cp != null
         return AirPodsState(
             modelName = modelName,
             modelHex = modelHex,
-            leftBattery = decodeBattery(leftBatRaw),
-            rightBattery = decodeBattery(rightBatRaw),
-            caseBattery = decodeBattery(caseBatRaw),
-            leftCharging = leftCharging,
-            rightCharging = rightCharging,
-            caseCharging = caseCharging,
+            leftBattery = lp?.level ?: decodeBattery(leftBatRaw),
+            rightBattery = rp?.level ?: decodeBattery(rightBatRaw),
+            caseBattery = cp?.level ?: decodeBattery(caseBatRaw),
+            leftCharging = lp?.isCharging ?: leftCharging,
+            rightCharging = rp?.isCharging ?: rightCharging,
+            caseCharging = cp?.isCharging ?: caseCharging,
             leftInEar = leftInEar,
             rightInEar = rightInEar,
             leftIsMic = leftIsMic,
             rssi = rssi,
             rawHex = data.joinToString(" ") { "%02X".format(it) },
             caseLidOpen = caseLidOpen,
-            caseLidClosed = caseLidClosed
+            caseLidClosed = caseLidClosed,
+            isDecrypted = isDec,
+            isIrkMatched = irkMatched
         )
     }
 
