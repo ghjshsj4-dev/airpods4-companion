@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -11,7 +12,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -33,8 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var debugText: TextView
 
     private var isScanning = false
-    private var totalBleCount = 0
-    private val closeApple = LinkedHashMap<String, String>()
+    private var hitCount = 0
 
     private data class BatteryCardViews(
         val percent: TextView,
@@ -43,22 +42,18 @@ class MainActivity : AppCompatActivity() {
     )
 
     private val scanCallback = object : ScanCallback() {
-        @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            totalBleCount++
-            val appleData = result.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
-            if (appleData != null) {
-                val hex = appleData.joinToString(" ") { "%02X".format(it) }
-                val key = "type=0x%02X len=%d".format(appleData[0], appleData.size)
-                closeApple[key] = "${result.rssi}dBm | $hex"
+            val appleData = result.scanRecord
+                ?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
+            val state = AirPodsBleParser.parse(appleData, result.rssi) ?: return
+            hitCount++
+            runOnUiThread { updateUi(state) }
+        }
 
-                val state = AirPodsBleParser.parse(appleData, result.rssi)
-                if (state != null) {
-                    runOnUiThread { updateUi(state) }
-                }
-            }
-            if (totalBleCount % 5 == 0 || appleData != null) {
-                runOnUiThread { updateDebug() }
+        override fun onScanFailed(errorCode: Int) {
+            runOnUiThread {
+                statusBadge.text = "Scan error: $errorCode"
+                statusBadge.setTextColor(Color.parseColor("#F87171"))
             }
         }
     }
@@ -85,7 +80,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         statusBadge = TextView(this).apply {
-            text = "Turn ON Location, then open AirPods 4 lid..."
+            text = "Scanning specifically for AirPods 4..."
             textSize = 14f
             setTextColor(Color.parseColor("#9BA1A6"))
             setPadding(0, 8, 0, 36)
@@ -108,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         cardsRow.addView(cView)
 
         debugText = TextView(this).apply {
-            text = "Starting unfiltered BLE scan..."
+            text = "Hardware filter active: Apple 0x004C / 0x07"
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#8B949E"))
@@ -174,23 +169,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateUi(s: AirPodsState) {
         modelTitle.text = "Vinay's ${s.modelName}"
-        statusBadge.text = "Live Signal • RSSI ${s.rssi} dBm"
+        statusBadge.text = "Live • RSSI ${s.rssi} dBm • Hits: $hitCount"
         statusBadge.setTextColor(Color.parseColor("#4ADE80"))
 
         bindCard(leftCard, s.leftBattery, s.leftCharging, if (s.leftInEar) "In Ear" else "Out")
         bindCard(rightCard, s.rightBattery, s.rightCharging, if (s.rightInEar) "In Ear" else "Out")
         bindCard(caseCard, s.caseBattery, s.caseCharging, if (s.caseCharging) "Charging" else "Standby")
-    }
 
-    private fun updateDebug() {
-        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val locOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
-        val lines = StringBuilder()
-        lines.append("Location ON: $locOn | Total BLE: $totalBleCount | Apple types: ${closeApple.size}\n\n")
-        for ((k, v) in closeApple.entries.take(6)) {
-            lines.append("[$k] $v\n\n")
-        }
-        debugText.text = lines.toString()
+        debugText.text = "Model: 0x${s.modelHex}\nRaw: ${s.rawHex}"
     }
 
     private fun bindCard(c: BatteryCardViews, pct: Int, charging: Boolean, stateLabel: String) {
@@ -240,14 +226,24 @@ class MainActivity : AppCompatActivity() {
         val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val scanner = bm.adapter?.bluetoothLeScanner ?: return
         if (!isScanning) {
+            val filters = listOf(
+                ScanFilter.Builder()
+                    .setManufacturerData(
+                        AirPodsBleParser.APPLE_COMPANY_ID,
+                        byteArrayOf(0x07),
+                        byteArrayOf(0xFF.toByte())
+                    )
+                    .build()
+            )
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .setLegacy(false)
-                .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+                .setReportDelay(0L)
                 .build()
-            scanner.startScan(null, settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
             isScanning = true
-            updateDebug()
         }
     }
 
