@@ -19,6 +19,7 @@ import androidx.core.view.*
 class MainActivity : AppCompatActivity() {
     private lateinit var statusBadge: TextView
     private lateinit var modelTitle: TextView
+    private lateinit var caseEstimate: TextView
     private lateinit var leftCard: CardRefs
     private lateinit var rightCard: CardRefs
     private lateinit var caseCard: CardRefs
@@ -38,26 +39,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         modelTitle = TextView(this).apply { text = "Vinay's AirPods 4"; textSize = 25f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) }
-        statusBadge = TextView(this).apply { text = "Starting background monitor..."; textSize = 14f; setTextColor(Color.parseColor("#9BA1A6")); setPadding(0, 8, 0, 24) }
+        statusBadge = TextView(this).apply { text = "Starting background monitor..."; textSize = 14f; setTextColor(Color.parseColor("#9BA1A6")); setPadding(0, 8, 0, 22) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
         val (lv, lr) = makeBatteryCard("LEFT"); val (rv, rr) = makeBatteryCard("RIGHT"); val (cv, cr) = makeBatteryCard("CASE")
         leftCard = lr; rightCard = rr; caseCard = cr
         row.addView(lv); row.addView(rv); row.addView(cv)
 
+        caseEstimate = TextView(this).apply {
+            text = ""; textSize = 13f; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#8E929B")); setPadding(0, 14, 0, 0)
+        }
+
         val smart = makeSection("SMART FEATURES")
-        monitorSwitch = makeSwitch("Background Battery Notification", true) { on ->
+        monitorSwitch = makeSwitch("Background Battery & Widget", true) { on ->
             if (on) startMonitorIfPermitted() else {
                 stopService(Intent(this, AirPodsMonitorService::class.java))
                 statusBadge.text = "Background monitor paused"; statusBadge.setTextColor(Color.parseColor("#9BA1A6"))
             }
         }
         smart.addView(monitorSwitch)
-        smart.addView(makeSwitch("In-Ear Auto-Pause / Resume (1-Bud)", prefs.getBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, true)) {
+        smart.addView(makeSwitch("Fast 1-Bud Auto-Pause / Resume", prefs.getBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, true)) {
             prefs.edit().putBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, it).apply()
         })
         smart.addView(makeSwitch("Animated Lid-Open Pop-Up", prefs.getBoolean(AirPodsMonitorService.KEY_LID_POPUP, true)) {
             prefs.edit().putBoolean(AirPodsMonitorService.KEY_LID_POPUP, it).apply()
+        })
+        smart.addView(makeSwitch("Full-Charge & Low-Case Alerts", prefs.getBoolean(AirPodsMonitorService.KEY_CHARGE_ALERTS, true)) {
+            prefs.edit().putBoolean(AirPodsMonitorService.KEY_CHARGE_ALERTS, it).apply()
         })
         popupBtn = Button(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 10, 0, 0) }
@@ -84,11 +93,7 @@ class MainActivity : AppCompatActivity() {
         })
         audio.addView(findRow)
         audio.addView(Button(this).apply {
-            text = "EQ Preset: OFF (Tap to Cycle)"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 0) }
-            setOnClickListener { text = AudioTools.nextPreset() }
-        })
-        audio.addView(Button(this).apply {
-            text = "Open Dolby Atmos / Spatial Audio"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 10, 0, 0) }
+            text = "Open Dolby Atmos / Spatial Audio"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 0) }
             setOnClickListener {
                 try {
                     val i = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
@@ -103,25 +108,25 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
         })
 
-        root.addView(modelTitle); root.addView(statusBadge); root.addView(row); root.addView(smart); root.addView(audio)
+        root.addView(modelTitle); root.addView(statusBadge); root.addView(row); root.addView(caseEstimate); root.addView(smart); root.addView(audio)
         scroll.addView(root); setContentView(scroll)
     }
 
     private fun makeSection(h: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(30, 24, 30, 24)
         background = GradientDrawable().apply { setColor(Color.parseColor("#1A1A24")); cornerRadius = 34f }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 22, 0, 0) }
-        addView(TextView(context).apply { text = h; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#8E929B")); setPadding(0, 0, 0, 10) })
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 20, 0, 0) }
+        addView(TextView(context).apply { text = h; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#8E929B")); setPadding(0, 0, 0, 8) })
     }
 
     private fun makeSwitch(label: String, init: Boolean, cb: (Boolean) -> Unit) = Switch(this).apply {
-        text = label; isChecked = init; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, 10, 0, 10)
+        text = label; isChecked = init; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, 9, 0, 9)
         setOnCheckedChangeListener { _, c -> cb(c) }
     }
 
     private fun makeBatteryCard(label: String): Pair<LinearLayout, CardRefs> {
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(20, 26, 20, 26)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(20, 24, 20, 24)
             background = GradientDrawable().apply { setColor(Color.parseColor("#1A1A24")); cornerRadius = 34f }
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
         }
@@ -140,6 +145,7 @@ class MainActivity : AppCompatActivity() {
         bindCard(leftCard, s.leftBattery, s.leftCharging, (if (s.leftInEar) "In Ear" else "Out") + if (s.leftIsMic) " • Mic" else "")
         bindCard(rightCard, s.rightBattery, s.rightCharging, (if (s.rightInEar) "In Ear" else "Out") + if (!s.leftIsMic) " • Mic" else "")
         bindCard(caseCard, s.caseBattery, s.caseCharging, if (s.caseCharging) "Charging" else "Standby")
+        caseEstimate.text = if (s.caseBattery >= 0) "~${"%.1f".format(s.caseBattery / 20.0)} more full charges for both earbuds" else ""
     }
 
     private fun bindCard(c: CardRefs, pct: Int, chg: Boolean, label: String) {
