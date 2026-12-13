@@ -3,7 +3,7 @@ package com.vinay.airpods4
 data class AirPodsState(
     val modelName: String,
     val modelHex: String,
-    val leftBattery: Int,      // 0..100, or -1 if unavailable
+    val leftBattery: Int,
     val rightBattery: Int,
     val caseBattery: Int,
     val leftCharging: Boolean,
@@ -19,8 +19,8 @@ object AirPodsBleParser {
     const val APPLE_COMPANY_ID = 0x004C
 
     fun parse(data: ByteArray, rssi: Int): AirPodsState? {
-        if (data.size < 27) return null
-        if (data[0] != 0x07.toByte() || data[1] != 0x19.toByte()) return null
+        if (data.size < 16) return null
+        if (data[0] != 0x07.toByte()) return null
 
         val modelHex = "%02X%02X".format(data[3], data[4])
         val modelName = when (modelHex) {

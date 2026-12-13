@@ -32,6 +32,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var debugText: TextView
 
     private var isScanning = false
+    private var totalBleCount = 0
+    private var appleBleCount = 0
+    private val recentApple = LinkedHashMap<String, String>()
 
     private data class BatteryCardViews(
         val percent: TextView,
@@ -41,11 +44,22 @@ class MainActivity : AppCompatActivity() {
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            if (result.rssi < -78) return
+            totalBleCount++
             val data = result.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
-                ?: return
-            val state = AirPodsBleParser.parse(data, result.rssi) ?: return
-            runOnUiThread { updateUi(state) }
+            if (data != null) {
+                appleBleCount++
+                val hex = data.joinToString(" ") { "%02X".format(it) }
+                val typeHex = "%02X".format(data[0])
+                recentApple["$typeHex (len=${data.size})"] = "RSSI ${result.rssi}: $hex"
+
+                val state = AirPodsBleParser.parse(data, result.rssi)
+                if (state != null) {
+                    runOnUiThread { updateUi(state) }
+                }
+            }
+            if (totalBleCount % 5 == 0 || data != null) {
+                runOnUiThread { updateDebug() }
+            }
         }
     }
 
@@ -94,11 +108,11 @@ class MainActivity : AppCompatActivity() {
         cardsRow.addView(cView)
 
         debugText = TextView(this).apply {
-            text = "Waiting for AirPods 4 BLE broadcast..."
+            text = "Scanning BLE..."
             textSize = 11f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#6E7681"))
-            setPadding(0, 48, 0, 0)
+            setTextColor(Color.parseColor("#8B949E"))
+            setPadding(0, 40, 0, 0)
         }
 
         root.addView(modelTitle)
@@ -166,8 +180,15 @@ class MainActivity : AppCompatActivity() {
         bindCard(leftCard, s.leftBattery, s.leftCharging, if (s.leftInEar) "In Ear" else "Out")
         bindCard(rightCard, s.rightBattery, s.rightCharging, if (s.rightInEar) "In Ear" else "Out")
         bindCard(caseCard, s.caseBattery, s.caseCharging, if (s.caseCharging) "Charging" else "Standby")
+    }
 
-        debugText.text = "Model: 0x${s.modelHex}\nRaw: ${s.rawHex}"
+    private fun updateDebug() {
+        val lines = StringBuilder()
+        lines.append("BLE packets: $totalBleCount | Apple: $appleBleCount\n\n")
+        for ((k, v) in recentApple.entries.take(6)) {
+            lines.append("[$k] $v\n")
+        }
+        debugText.text = lines.toString()
     }
 
     private fun bindCard(c: BatteryCardViews, pct: Int, charging: Boolean, stateLabel: String) {
