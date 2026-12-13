@@ -45,6 +45,16 @@ class AirPodsMonitorService : Service() {
         override fun onBatchScanResults(rs: MutableList<ScanResult>) { rs.forEach { handleResult(it) } }
     }
 
+    private val flushRunnable = object : Runnable {
+        @SuppressLint("MissingPermission")
+        override fun run() {
+            if (!isScanning) return
+            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+            try { bm.adapter?.bluetoothLeScanner?.flushPendingScanResults(scanCallback) } catch (_: Exception) {}
+            handler.postDelayed(this, 200L)
+        }
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -165,14 +175,15 @@ class AirPodsMonitorService : Service() {
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(0L).build()
+            .setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 200L else 0L).build()
         scanner.startScan(filters, settings, scanCallback)
         isScanning = true
+        handler.postDelayed(flushRunnable, 200L)
     }
 
     @SuppressLint("MissingPermission")
     private fun stopBleScan() {
-        if (!isScanning) return; isScanning = false
+        if (!isScanning) return; isScanning = false; handler.removeCallbacks(flushRunnable)
         try { (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
     }
 }
