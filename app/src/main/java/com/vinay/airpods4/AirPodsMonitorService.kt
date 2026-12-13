@@ -97,7 +97,7 @@ class AirPodsMonitorService : Service() {
     override fun onDestroy() { handler.removeCallbacks(watchdogRunnable); stopBleScan(); isRunning = false; super.onDestroy() }
 
     private fun handleResult(r: ScanResult) {
-        if (r.rssi < -82) return
+        if (r.rssi < -72) return
         val data = r.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val irkBytes = BleKeyCrypto.parseHexKey(prefs.getString(KEY_IRK_HEX, null))
@@ -186,7 +186,7 @@ class AirPodsMonitorService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_headset)
-            .setContentTitle(if (s == null) "AirPods 4 Companion" else "Vinay's ${s.modelName}")
+            .setContentTitle(if (s == null) "ViPods" else "ViPods • ${s.modelName}")
             .setContentText(txt).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).build()
     }
 

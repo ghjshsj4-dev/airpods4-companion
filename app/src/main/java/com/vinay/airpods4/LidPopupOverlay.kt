@@ -32,7 +32,7 @@ object LidPopupOverlay {
                 }
                 elevation = 24f; translationY = 700f; alpha = 0f
             }
-            card.addView(TextView(context).apply { text = "Vinay's ${state.modelName}"; textSize = 20f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) })
+            card.addView(TextView(context).apply { text = "ViPods • ${state.modelName}"; textSize = 20f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) })
             val charges = if (state.caseBattery >= 0) " • ~${"%.1f".format(state.caseBattery / 20.0)} charges left" else ""
             card.addView(TextView(context).apply { text = "Connected$charges"; textSize = 13f; setTextColor(Color.parseColor("#4ADE80")); setPadding(0, 6, 0, 26) })
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f; layoutParams = LinearLayout.LayoutParams(-1, -2) }

@@ -12,8 +12,8 @@
         android:id="@+id/widget_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Vinay's AirPods 4"
-        android:textColor="#FFFFFF"
+        android:text="ViPods"
+        android:textColor="#EAB308"
         android:textSize="13sp"
         android:textStyle="bold" />
 
