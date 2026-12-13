@@ -2,257 +2,229 @@ package com.vinay.airpods4
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothSocket
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.widget.Button
+import android.view.Gravity
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var logView: TextView
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val logBuilder = StringBuilder()
+    private lateinit var statusBadge: TextView
+    private lateinit var modelTitle: TextView
+    private lateinit var leftCard: BatteryCardViews
+    private lateinit var rightCard: BatteryCardViews
+    private lateinit var caseCard: BatteryCardViews
+    private lateinit var debugText: TextView
+
+    private var isScanning = false
+
+    private data class BatteryCardViews(
+        val percent: TextView,
+        val bar: ProgressBar,
+        val subStatus: TextView
+    )
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (result.rssi < -78) return
+            val data = result.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
+                ?: return
+            val state = AirPodsBleParser.parse(data, result.rssi) ?: return
+            runOnUiThread { updateUi(state) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                HiddenApiBypass.addHiddenApiExemptions("L")
-            } catch (_: Throwable) {}
-        }
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#121212"))
+            setBackgroundColor(Color.parseColor("#0D0D12"))
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(40, bars.top + 32, 40, bars.bottom + 32)
+            v.setPadding(48, bars.top + 40, 48, bars.bottom + 40)
             insets
         }
 
-        val title = TextView(this).apply {
-            text = "AirPods 4 Probe v0.2"
-            textSize = 20f
+        modelTitle = TextView(this).apply {
+            text = "AirPods 4 Companion"
+            textSize = 26f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 24)
         }
 
-        val btnRow = LinearLayout(this).apply {
+        statusBadge = TextView(this).apply {
+            text = "Open case lid or wear AirPods nearby..."
+            textSize = 14f
+            setTextColor(Color.parseColor("#9BA1A6"))
+            setPadding(0, 8, 0, 36)
+        }
+
+        val cardsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, 24)
+            weightSum = 3f
         }
 
-        val runBtn = Button(this).apply {
-            text = "Run Full Probe"
-            setOnClickListener { startProbe() }
-        }
+        val (lView, lRefs) = createBatteryCard("LEFT")
+        val (rView, rRefs) = createBatteryCard("RIGHT")
+        val (cView, cRefs) = createBatteryCard("CASE")
+        leftCard = lRefs
+        rightCard = rRefs
+        caseCard = cRefs
 
-        val copyBtn = Button(this).apply {
-            text = "Copy Log"
-            setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("ProbeLog", logBuilder.toString()))
-                Toast.makeText(this@MainActivity, "Log copied!", Toast.LENGTH_SHORT).show()
-            }
-        }
+        cardsRow.addView(lView)
+        cardsRow.addView(rView)
+        cardsRow.addView(cView)
 
-        btnRow.addView(runBtn)
-        btnRow.addView(copyBtn)
-
-        logView = TextView(this).apply {
-            textSize = 12f
+        debugText = TextView(this).apply {
+            text = "Waiting for AirPods 4 BLE broadcast..."
+            textSize = 11f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#E0E0E0"))
-            text = "Make sure AirPods 4 are CONNECTED to Bluetooth (and lid open or buds out), then tap 'Run Full Probe'."
+            setTextColor(Color.parseColor("#6E7681"))
+            setPadding(0, 48, 0, 0)
         }
 
-        val scroll = ScrollView(this).apply { addView(logView) }
-
-        root.addView(title)
-        root.addView(btnRow)
-        root.addView(scroll)
+        root.addView(modelTitle)
+        root.addView(statusBadge)
+        root.addView(cardsRow)
+        root.addView(debugText)
         setContentView(root)
     }
 
-    private fun log(msg: String) {
-        mainHandler.post {
-            logBuilder.append(msg).append("\n")
-            logView.text = logBuilder.toString()
+    private fun createBatteryCard(label: String): Pair<LinearLayout, BatteryCardViews> {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(24, 32, 24, 32)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1A1A24"))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(10, 0, 10, 0)
+            }
+        }
+
+        val lbl = TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8E929B"))
+        }
+
+        val pct = TextView(this).apply {
+            text = "--%"
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, 16, 0, 16)
+        }
+
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 16)
+        }
+
+        val sub = TextView(this).apply {
+            text = "—"
+            textSize = 12f
+            setTextColor(Color.parseColor("#A0A4AD"))
+            setPadding(0, 16, 0, 0)
+        }
+
+        card.addView(lbl)
+        card.addView(pct)
+        card.addView(bar)
+        card.addView(sub)
+
+        return card to BatteryCardViews(pct, bar, sub)
+    }
+
+    private fun updateUi(s: AirPodsState) {
+        modelTitle.text = "Vinay's ${s.modelName}"
+        statusBadge.text = "Live Signal • RSSI ${s.rssi} dBm"
+        statusBadge.setTextColor(Color.parseColor("#4ADE80"))
+
+        bindCard(leftCard, s.leftBattery, s.leftCharging, if (s.leftInEar) "In Ear" else "Out")
+        bindCard(rightCard, s.rightBattery, s.rightCharging, if (s.rightInEar) "In Ear" else "Out")
+        bindCard(caseCard, s.caseBattery, s.caseCharging, if (s.caseCharging) "Charging" else "Standby")
+
+        debugText.text = "Model: 0x${s.modelHex}\nRaw: ${s.rawHex}"
+    }
+
+    private fun bindCard(c: BatteryCardViews, pct: Int, charging: Boolean, stateLabel: String) {
+        if (pct < 0) {
+            c.percent.text = "--"
+            c.bar.progress = 0
+            c.subStatus.text = "Not detected"
+        } else {
+            c.percent.text = if (charging) "⚡$pct%" else "$pct%"
+            c.bar.progress = pct
+            c.subStatus.text = if (charging) "Charging" else stateLabel
         }
     }
 
-    private fun hasPermissions(): Boolean {
-        val perms = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            perms.add(Manifest.permission.BLUETOOTH_SCAN)
-            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+    override fun onResume() {
+        super.onResume()
+        startBleScan()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        stopBleScan()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startBleScan() {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
-            perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         val missing = perms.filter {
             ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
-            return false
-        }
-        return true
-    }
-
-    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
-        super.onRequestPermissionsResult(req, perms, res)
-        if (req == 101 && res.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startProbe()
-        } else {
-            log("ERROR: Bluetooth permissions denied.")
-        }
-    }
-
-    private fun startProbe() {
-        if (!hasPermissions()) return
-        logBuilder.clear()
-        log("=== AirPods 4 Probe v0.2 ===")
-        log("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-        probeBle()
-        probeL2cap()
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun probeBle() {
-        log("\n--- [1] BLE Scan (6s) ---")
-        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val scanner = bm.adapter?.bluetoothLeScanner
-        if (scanner == null) {
-            log("BLE FAIL: Bluetooth OFF or no scanner.")
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 201)
             return
         }
 
-        val seen = mutableSetOf<String>()
-        val callback = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val data = result.scanRecord?.getManufacturerSpecificData(0x004C) ?: return
-                val hex = data.joinToString(" ") { "%02X".format(it) }
-                val key = "${data.size}:${hex.take(14)}"
-                if (seen.add(key) && seen.size <= 6) {
-                    log("Apple BLE (len=${data.size}, RSSI=${result.rssi}): $hex")
-                    if (data.size >= 27 && data[0] == 0x07.toByte() && data[1] == 0x19.toByte()) {
-                        val modelId = "%02X%02X".format(data[3], data[4])
-                        val flip = (data[5].toInt() and 0x20) != 0
-                        val b6 = data[6].toInt() and 0xFF
-                        val b7 = data[7].toInt() and 0xFF
-                        val leftRaw = if (flip) (b6 and 0x0F) else ((b6 shr 4) and 0x0F)
-                        val rightRaw = if (flip) ((b6 shr 4) and 0x0F) else (b6 and 0x0F)
-                        val caseRaw = b7 and 0x0F
-                        val fmt = { v: Int -> when { v == 15 -> "N/A"; v >= 10 -> "100%"; else -> "${v * 10 + 5}%" } }
-                        log("  -> DECODED Model=0x$modelId L:${fmt(leftRaw)} R:${fmt(rightRaw)} Case:${fmt(caseRaw)}")
-                    }
-                }
-            }
-            override fun onScanFailed(errorCode: Int) {
-                log("BLE Scan Failed! errorCode=$errorCode")
-            }
+        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val scanner = bm.adapter?.bluetoothLeScanner ?: return
+        if (!isScanning) {
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build()
+            scanner.startScan(null, settings, scanCallback)
+            isScanning = true
         }
-
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        scanner.startScan(null, settings, callback)
-        mainHandler.postDelayed({
-            try { scanner.stopScan(callback) } catch (_: Exception) {}
-            log("BLE Scan done. Unique Apple packets seen: ${seen.size}")
-        }, 6000)
     }
 
     @SuppressLint("MissingPermission")
-    private fun probeL2cap() {
-        Thread {
-            try {
-                log("\n--- [2] Tier 2: Rootless L2CAP (PSM 0x1001) ---")
-                val l2capMethods = BluetoothDevice::class.java.declaredMethods
-                    .filter { it.name.contains("l2cap", ignoreCase = true) }
-                    .map { "${it.name}(${it.parameterTypes.joinToString { p -> p.simpleName }})" }
-                log("OS L2CAP methods: ${l2capMethods.joinToString(", ")}")
-
-                val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-                val bonded = bm.adapter?.bondedDevices ?: emptySet()
-                log("Paired (${bonded.size}): ${bonded.joinToString { "${it.name} [${it.address}]" }}")
-
-                val airpods = bonded.firstOrNull {
-                    val n = it.name ?: ""
-                    n.contains("AirPods", ignoreCase = true) || n.contains("Pod", ignoreCase = true)
-                }
-                if (airpods == null) {
-                    log("L2CAP SKIP: No paired device containing 'AirPods' or 'Pod' found.")
-                    return@Thread
-                }
-
-                log("Testing target: ${airpods.name}")
-                for (methodName in listOf("createL2capSocket", "createInsecureL2capSocket")) {
-                    var socket: BluetoothSocket? = null
-                    try {
-                        log("Calling $methodName(0x1001)...")
-                        val m = BluetoothDevice::class.java.getDeclaredMethod(methodName, Int::class.javaPrimitiveType)
-                        m.isAccessible = true
-                        socket = m.invoke(airpods, 0x1001) as BluetoothSocket
-                        log("Socket object created, connecting...")
-                        socket.connect()
-                        log("CONNECTED via $methodName!")
-
-                        val handshake = byteArrayOf(
-                            0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00,
-                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-                        )
-                        socket.outputStream.write(handshake)
-                        socket.outputStream.flush()
-                        log("Handshake sent! Waiting 2.5s for reply...")
-
-                        val sRef = socket
-                        mainHandler.postDelayed({ try { sRef.close() } catch (_: Exception) {} }, 2500)
-
-                        val buf = ByteArray(512)
-                        val n = socket.inputStream.read(buf)
-                        if (n > 0) {
-                            val resp = buf.copyOf(n).joinToString(" ") { "%02X".format(it) }
-                            log("L2CAP PASS! Received $n bytes:\n$resp")
-                            return@Thread
-                        } else {
-                            log("Connected but 0 bytes received.")
-                        }
-                    } catch (t: Throwable) {
-                        val c = t.cause ?: t
-                        log("$methodName failed: ${c.javaClass.simpleName}: ${c.message}")
-                    } finally {
-                        try { socket?.close() } catch (_: Exception) {}
-                    }
-                }
-                log("L2CAP RESULT: Blocked on this OS build.")
-            } catch (t: Throwable) {
-                log("L2CAP THREAD ERROR: ${t.javaClass.simpleName}: ${t.message}")
-            }
-        }.start()
+    private fun stopBleScan() {
+        if (!isScanning) return
+        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        try {
+            bm.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {}
+        isScanning = false
     }
 }
