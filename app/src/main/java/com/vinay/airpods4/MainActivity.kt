@@ -12,6 +12,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -24,6 +26,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.util.concurrent.Executors
 
@@ -43,11 +47,26 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 36, 36, 36)
+            setBackgroundColor(Color.parseColor("#121212"))
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(40, bars.top + 32, 40, bars.bottom + 32)
+            insets
+        }
+
+        val title = TextView(this).apply {
+            text = "AirPods 4 Hardware Probe"
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 24)
         }
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 24)
         }
 
         val runBtn = Button(this).apply {
@@ -69,14 +88,16 @@ class MainActivity : AppCompatActivity() {
 
         logView = TextView(this).apply {
             textSize = 13f
-            setPadding(0, 24, 0, 24)
-            text = "Connect your AirPods 4 (and open case lid nearby), then tap 'Run Full Probe'."
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#E0E0E0"))
+            text = "1. Connect your AirPods 4\n2. Open the case lid nearby\n3. Tap 'Run Full Probe'"
         }
 
         val scroll = ScrollView(this).apply {
             addView(logView)
         }
 
+        root.addView(title)
         root.addView(btnRow)
         root.addView(scroll)
         setContentView(root)
@@ -214,7 +235,6 @@ class MainActivity : AppCompatActivity() {
                     socket.connect()
                     log("SOCKET CONNECTED via $methodName!")
 
-                    // Send Apple AAP Handshake
                     val handshake = byteArrayOf(
                         0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00,
                         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
