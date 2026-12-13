@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -33,7 +34,7 @@ class MainActivity : AppCompatActivity() {
 
     private var isScanning = false
     private var totalBleCount = 0
-    private val nearbyDevices = LinkedHashMap<String, String>()
+    private val closeApple = LinkedHashMap<String, String>()
 
     private data class BatteryCardViews(
         val percent: TextView,
@@ -45,31 +46,18 @@ class MainActivity : AppCompatActivity() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             totalBleCount++
-            val record = result.scanRecord
-            val appleData = record?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
+            val appleData = result.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
             if (appleData != null) {
+                val hex = appleData.joinToString(" ") { "%02X".format(it) }
+                val key = "type=0x%02X len=%d".format(appleData[0], appleData.size)
+                closeApple[key] = "${result.rssi}dBm | $hex"
+
                 val state = AirPodsBleParser.parse(appleData, result.rssi)
                 if (state != null) {
                     runOnUiThread { updateUi(state) }
                 }
             }
-
-            if (result.rssi >= -72) {
-                val mfg = record?.manufacturerSpecificData
-                val mfgStr = if (mfg != null && mfg.size() > 0) {
-                    val id = mfg.keyAt(0)
-                    val bytes = mfg.valueAt(0)
-                    "ID=0x%04X len=%d [%s]".format(
-                        id, bytes.size, bytes.take(12).joinToString(" ") { "%02X".format(it) }
-                    )
-                } else {
-                    "NoMfgData"
-                }
-                val name = result.device?.name ?: record?.deviceName ?: "Unnamed"
-                val addr = result.device?.address ?: "?"
-                nearbyDevices[addr] = "${result.rssi}dBm | $name | $mfgStr"
-                runOnUiThread { updateDebug() }
-            } else if (totalBleCount % 10 == 0) {
+            if (totalBleCount % 5 == 0 || appleData != null) {
                 runOnUiThread { updateDebug() }
             }
         }
@@ -97,7 +85,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         statusBadge = TextView(this).apply {
-            text = "Hold open AirPods 4 case right next to phone..."
+            text = "Turn ON Location, then open AirPods 4 lid..."
             textSize = 14f
             setTextColor(Color.parseColor("#9BA1A6"))
             setPadding(0, 8, 0, 36)
@@ -120,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         cardsRow.addView(cView)
 
         debugText = TextView(this).apply {
-            text = "Scanning (Legacy + BLE 5 Extended)..."
+            text = "Starting unfiltered BLE scan..."
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#8B949E"))
@@ -195,10 +183,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDebug() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val locOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm.isLocationEnabled else true
         val lines = StringBuilder()
-        lines.append("Total BLE: $totalBleCount | Close devices (>=-72dBm): ${nearbyDevices.size}\n\n")
-        for ((_, v) in nearbyDevices.entries.take(8)) {
-            lines.append("$v\n\n")
+        lines.append("Location ON: $locOn | Total BLE: $totalBleCount | Apple types: ${closeApple.size}\n\n")
+        for ((k, v) in closeApple.entries.take(6)) {
+            lines.append("[$k] $v\n\n")
         }
         debugText.text = lines.toString()
     }
@@ -225,12 +215,19 @@ class MainActivity : AppCompatActivity() {
         stopBleScan()
     }
 
+    override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(req, perms, res)
+        if (req == 201 && res.all { it == PackageManager.PERMISSION_GRANTED }) {
+            startBleScan()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startBleScan() {
-        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_SCAN)
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
         val missing = perms.filter {
             ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -250,6 +247,7 @@ class MainActivity : AppCompatActivity() {
                 .build()
             scanner.startScan(null, settings, scanCallback)
             isScanning = true
+            updateDebug()
         }
     }
 
