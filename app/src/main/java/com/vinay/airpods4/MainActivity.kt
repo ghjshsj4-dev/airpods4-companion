@@ -5,6 +5,8 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.media.audiofx.AudioEffect
+import android.net.Uri
 import android.os.*
 import android.provider.Settings
 import android.view.Gravity
@@ -21,7 +23,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rightCard: CardRefs
     private lateinit var caseCard: CardRefs
     private lateinit var monitorSwitch: Switch
-    private var spatialEnabled = false
+    private lateinit var popupBtn: Button
 
     private data class CardRefs(val pct: TextView, val bar: ProgressBar, val sub: TextView)
 
@@ -36,7 +38,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         modelTitle = TextView(this).apply { text = "Vinay's AirPods 4"; textSize = 25f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) }
-        statusBadge = TextView(this).apply { text = "Starting background monitor..."; textSize = 14f; setTextColor(Color.parseColor("#9BA1A6")); setPadding(0, 8, 0, 28) }
+        statusBadge = TextView(this).apply { text = "Starting background monitor..."; textSize = 14f; setTextColor(Color.parseColor("#9BA1A6")); setPadding(0, 8, 0, 24) }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f }
         val (lv, lr) = makeBatteryCard("LEFT"); val (rv, rr) = makeBatteryCard("RIGHT"); val (cv, cr) = makeBatteryCard("CASE")
@@ -51,12 +53,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
         smart.addView(monitorSwitch)
-        smart.addView(makeSwitch("In-Ear Auto-Pause / Resume", prefs.getBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, true)) {
+        smart.addView(makeSwitch("In-Ear Auto-Pause / Resume (1-Bud)", prefs.getBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, true)) {
             prefs.edit().putBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, it).apply()
         })
-        smart.addView(makeSwitch("Lid-Open Pop-Up Alert", prefs.getBoolean(AirPodsMonitorService.KEY_LID_POPUP, true)) {
+        smart.addView(makeSwitch("Animated Lid-Open Pop-Up", prefs.getBoolean(AirPodsMonitorService.KEY_LID_POPUP, true)) {
             prefs.edit().putBoolean(AirPodsMonitorService.KEY_LID_POPUP, it).apply()
         })
+        popupBtn = Button(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 10, 0, 0) }
+            setOnClickListener {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } else {
+                    val sample = AirPodsMonitorService.latestState ?: AirPodsState("AirPods 4", "1920", 100, 100, 60, false, false, false, false, false, true, -50, "")
+                    LidPopupOverlay.show(this@MainActivity, sample)
+                }
+            }
+        }
+        smart.addView(popupBtn)
 
         val audio = makeSection("AUDIO & LOCATOR STUDIO")
         val findRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 2f }
@@ -70,8 +84,19 @@ class MainActivity : AppCompatActivity() {
         })
         audio.addView(findRow)
         audio.addView(Button(this).apply {
-            text = "Spatial Wide + Bass Boost: OFF"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 14, 0, 0) }
-            setOnClickListener { spatialEnabled = !spatialEnabled; text = AudioTools.setSpatialAndBass(spatialEnabled) }
+            text = "EQ Preset: OFF (Tap to Cycle)"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 12, 0, 0) }
+            setOnClickListener { text = AudioTools.nextPreset() }
+        })
+        audio.addView(Button(this).apply {
+            text = "Open Dolby Atmos / Spatial Audio"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 10, 0, 0) }
+            setOnClickListener {
+                try {
+                    val i = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                    i.putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    i.putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                    startActivity(i)
+                } catch (_: Exception) { startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+            }
         })
         audio.addView(Button(this).apply {
             text = "Quick Bluetooth Switcher (Mac ↔ Moto)"; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 10, 0, 0) }
@@ -85,25 +110,25 @@ class MainActivity : AppCompatActivity() {
     private fun makeSection(h: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(30, 24, 30, 24)
         background = GradientDrawable().apply { setColor(Color.parseColor("#1A1A24")); cornerRadius = 34f }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 24, 0, 0) }
-        addView(TextView(context).apply { text = h; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#8E929B")); setPadding(0, 0, 0, 12) })
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 22, 0, 0) }
+        addView(TextView(context).apply { text = h; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#8E929B")); setPadding(0, 0, 0, 10) })
     }
 
     private fun makeSwitch(label: String, init: Boolean, cb: (Boolean) -> Unit) = Switch(this).apply {
-        text = label; isChecked = init; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, 12, 0, 12)
+        text = label; isChecked = init; textSize = 15f; setTextColor(Color.WHITE); setPadding(0, 10, 0, 10)
         setOnCheckedChangeListener { _, c -> cb(c) }
     }
 
     private fun makeBatteryCard(label: String): Pair<LinearLayout, CardRefs> {
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(20, 28, 20, 28)
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(20, 26, 20, 26)
             background = GradientDrawable().apply { setColor(Color.parseColor("#1A1A24")); cornerRadius = 34f }
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
         }
         val lbl = TextView(this).apply { text = label; textSize = 12f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#8E929B")) }
-        val pct = TextView(this).apply { text = "--%"; textSize = 24f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); setPadding(0, 14, 0, 14) }
+        val pct = TextView(this).apply { text = "--%"; textSize = 24f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); setPadding(0, 12, 0, 12) }
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; layoutParams = LinearLayout.LayoutParams(-1, 14) }
-        val sub = TextView(this).apply { text = "—"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#A0A4AD")); setPadding(0, 14, 0, 0) }
+        val sub = TextView(this).apply { text = "—"; textSize = 11f; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#A0A4AD")); setPadding(0, 12, 0, 0) }
         card.addView(lbl); card.addView(pct); card.addView(bar); card.addView(sub)
         return card to CardRefs(pct, bar, sub)
     }
@@ -124,6 +149,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        popupBtn.text = if (Settings.canDrawOverlays(this)) "Preview iPhone Pop-Up Animation" else "Enable iPhone Pop-Up Permission"
         AirPodsMonitorService.onStateUpdate = { updateUi(it) }
         AirPodsMonitorService.latestState?.let { updateUi(it) }
         if (monitorSwitch.isChecked) startMonitorIfPermitted()

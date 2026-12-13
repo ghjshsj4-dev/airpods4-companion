@@ -3,15 +3,23 @@ package com.vinay.airpods4
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Virtualizer
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import kotlin.math.PI
 import kotlin.math.sin
 
 object AudioTools {
 
-    private var virtualizer: Virtualizer? = null
-    private var bassBoost: BassBoost? = null
+    enum class Preset(val label: String, val gains: IntArray, val loudnessMb: Int) {
+        OFF("EQ Preset: OFF (Flat)", intArrayOf(0, 0, 0, 0, 0), 0),
+        AIRPODS_BASS("EQ Preset: AirPods 4 Bass Boost", intArrayOf(700, 400, 0, 250, 400), 250),
+        SPATIAL_WIDE("EQ Preset: Wide & Crisp", intArrayOf(400, 100, -150, 450, 750), 300),
+        VOCAL_CLEAR("EQ Preset: Vocal / Podcast", intArrayOf(-200, 100, 600, 500, 200), 200)
+    }
+
+    private var eq: Equalizer? = null
+    private var loudness: LoudnessEnhancer? = null
+    private var currentPreset = Preset.OFF
 
     fun playLocatorChime(leftVolume: Float, rightVolume: Float) {
         Thread {
@@ -25,7 +33,6 @@ object AudioTools {
                 val wave = sin(2.0 * PI * 2400.0 * t) * pulse
                 samples[i] = (wave * Short.MAX_VALUE * 0.85).toInt().toShort()
             }
-
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -43,7 +50,6 @@ object AudioTools {
                 .setBufferSizeInBytes(samples.size * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-
             try {
                 track.write(samples, 0, samples.size)
                 track.setStereoVolume(leftVolume, rightVolume)
@@ -57,29 +63,45 @@ object AudioTools {
         }.start()
     }
 
-    fun setSpatialAndBass(enabled: Boolean): String {
-        return try {
-            if (virtualizer == null) virtualizer = Virtualizer(0, 0)
-            if (bassBoost == null) bassBoost = BassBoost(0, 0)
+    fun nextPreset(): String {
+        val values = Preset.values()
+        currentPreset = values[(currentPreset.ordinal + 1) % values.size]
+        return applyPreset(currentPreset)
+    }
 
-            virtualizer?.apply {
-                if (strengthSupported) setStrength(if (enabled) 850.toShort() else 0.toShort())
-                setEnabled(enabled)
+    private fun applyPreset(preset: Preset): String {
+        var appliedAny = false
+        try {
+            if (eq == null) eq = Equalizer(0, 0)
+            eq?.let { e ->
+                val bands = e.numberOfBands.toInt()
+                val range = e.bandLevelRange
+                for (b in 0 until bands) {
+                    val target = preset.gains[b.coerceAtMost(preset.gains.lastIndex)]
+                    val clamped = target.coerceIn(range[0].toInt(), range[1].toInt()).toShort()
+                    e.setBandLevel(b.toShort(), clamped)
+                }
+                e.setEnabled(preset != Preset.OFF)
+                appliedAny = true
             }
-            bassBoost?.apply {
-                if (strengthSupported) setStrength(if (enabled) 550.toShort() else 0.toShort())
-                setEnabled(enabled)
+        } catch (_: Exception) {}
+
+        try {
+            if (loudness == null) loudness = LoudnessEnhancer(0)
+            loudness?.let { l ->
+                l.setTargetGain(preset.loudnessMb)
+                l.setEnabled(preset != Preset.OFF)
+                appliedAny = true
             }
-            if (enabled) "Spatial Wide + Bass Boost: ON" else "Spatial Wide + Bass Boost: OFF"
-        } catch (e: Exception) {
-            "Audio FX unavailable: ${e.message}"
-        }
+        } catch (_: Exception) {}
+
+        return if (appliedAny) preset.label else "Use Dolby Atmos button below"
     }
 
     fun release() {
-        try { virtualizer?.release() } catch (_: Exception) {}
-        try { bassBoost?.release() } catch (_: Exception) {}
-        virtualizer = null
-        bassBoost = null
+        try { eq?.release() } catch (_: Exception) {}
+        try { loudness?.release() } catch (_: Exception) {}
+        eq = null
+        loudness = null
     }
 }
