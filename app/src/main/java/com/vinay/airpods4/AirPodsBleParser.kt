@@ -11,16 +11,19 @@ data class AirPodsState(
     val caseCharging: Boolean,
     val leftInEar: Boolean,
     val rightInEar: Boolean,
+    val leftIsMic: Boolean,
     val rssi: Int,
     val rawHex: String
 )
 
 object AirPodsBleParser {
     const val APPLE_COMPANY_ID = 0x004C
+    const val MESSAGE_LENGTH = 27
 
     fun parse(data: ByteArray, rssi: Int): AirPodsState? {
-        if (data.size < 16) return null
-        if (data[0] != 0x07.toByte()) return null
+        if (data.size < MESSAGE_LENGTH) return null
+        if (data[0] != 0x07.toByte() || data[1] != 25.toByte()) return null
+        if (data[2] != 0x01.toByte()) return null
 
         val modelHex = "%02X%02X".format(data[3], data[4])
         val modelName = when (modelHex) {
@@ -72,6 +75,7 @@ object AirPodsBleParser {
             caseCharging = caseCharging,
             leftInEar = leftEar,
             rightInEar = rightEar,
+            leftIsMic = !isFlipped,
             rssi = rssi,
             rawHex = data.joinToString(" ") { "%02X".format(it) }
         )
@@ -80,6 +84,6 @@ object AirPodsBleParser {
     private fun decodeBattery(raw: Int): Int = when {
         raw == 15 -> -1
         raw >= 10 -> 100
-        else -> raw * 10 + 5
+        else -> raw * 10
     }
 }
