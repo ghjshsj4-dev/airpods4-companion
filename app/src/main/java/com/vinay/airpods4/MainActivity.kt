@@ -1,29 +1,26 @@
 package com.vinay.airpods4
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothManager
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
-import android.bluetooth.le.ScanResult
-import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -34,12 +31,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var leftCard: BatteryCardViews
     private lateinit var rightCard: BatteryCardViews
     private lateinit var caseCard: BatteryCardViews
-    private lateinit var debugText: TextView
+    private lateinit var monitorSwitch: Switch
     private lateinit var spatialBtn: Button
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var isScanning = false
-    private var hitCount = 0
     private var spatialEnabled = false
 
     private data class BatteryCardViews(
@@ -48,66 +42,35 @@ class MainActivity : AppCompatActivity() {
         val subStatus: TextView
     )
 
-    private val scanCallback = object : ScanCallback() {
-        override fun onScanResult(callbackType: Int, result: ScanResult) {
-            handleResult(result)
-        }
-
-        override fun onBatchScanResults(results: MutableList<ScanResult>) {
-            for (r in results) handleResult(r)
-        }
-
-        override fun onScanFailed(errorCode: Int) {
-            runOnUiThread {
-                statusBadge.text = "Scan error: $errorCode"
-                statusBadge.setTextColor(Color.parseColor("#F87171"))
-            }
-        }
-    }
-
-    private val flushRunnable = object : Runnable {
-        @SuppressLint("MissingPermission")
-        override fun run() {
-            if (!isScanning) return
-            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-            try {
-                bm.adapter?.bluetoothLeScanner?.flushPendingScanResults(scanCallback)
-            } catch (_: Exception) {}
-            mainHandler.postDelayed(this, 500L)
-        }
-    }
-
-    private fun handleResult(result: ScanResult) {
-        val appleData = result.scanRecord
-            ?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
-        val state = AirPodsBleParser.parse(appleData, result.rssi) ?: return
-        hitCount++
-        runOnUiThread { updateUi(state) }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val prefs = getSharedPreferences(AirPodsMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0D0D12"))
+            isFillViewport = true
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0D0D12"))
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(48, bars.top + 40, 48, bars.bottom + 40)
+            v.setPadding(48, bars.top + 36, 48, bars.bottom + 40)
             insets
         }
 
         modelTitle = TextView(this).apply {
-            text = "AirPods 4 Companion"
+            text = "Vinay's AirPods 4"
             textSize = 26f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
 
         statusBadge = TextView(this).apply {
-            text = "Scanning with CAPod 27-byte filter..."
+            text = "Starting background monitor..."
             textSize = 14f
             setTextColor(Color.parseColor("#9BA1A6"))
             setPadding(0, 8, 0, 32)
@@ -129,13 +92,37 @@ class MainActivity : AppCompatActivity() {
         cardsRow.addView(rView)
         cardsRow.addView(cView)
 
-        val toolsHeader = TextView(this).apply {
-            text = "AUDIO & LOCATOR TOOLS"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#8E929B"))
-            setPadding(0, 48, 0, 16)
+        val smartCard = createSectionCard("SMART FEATURES")
+
+        monitorSwitch = createSwitchRow("Background Battery Notification", true) { checked ->
+            if (checked) {
+                startMonitorIfPermitted()
+            } else {
+                stopService(Intent(this, AirPodsMonitorService::class.java))
+                statusBadge.text = "Background monitor paused"
+                statusBadge.setTextColor(Color.parseColor("#9BA1A6"))
+            }
         }
+
+        val autoPauseSwitch = createSwitchRow(
+            "In-Ear Auto-Pause / Resume",
+            prefs.getBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, true)
+        ) { checked ->
+            prefs.edit().putBoolean(AirPodsMonitorService.KEY_AUTO_PAUSE, checked).apply()
+        }
+
+        val lidPopupSwitch = createSwitchRow(
+            "Lid-Open Pop-Up Alert",
+            prefs.getBoolean(AirPodsMonitorService.KEY_LID_POPUP, true)
+        ) { checked ->
+            prefs.edit().putBoolean(AirPodsMonitorService.KEY_LID_POPUP, checked).apply()
+        }
+
+        smartCard.addView(monitorSwitch)
+        smartCard.addView(autoPauseSwitch)
+        smartCard.addView(lidPopupSwitch)
+
+        val audioCard = createSectionCard("AUDIO & LOCATOR STUDIO")
 
         val findRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -145,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         val findLeftBtn = Button(this).apply {
             text = "Find Left Bud"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(0, 0, 12, 0)
+                setMargins(0, 0, 10, 0)
             }
             setOnClickListener {
                 Toast.makeText(this@MainActivity, "Chiming LEFT bud...", Toast.LENGTH_SHORT).show()
@@ -156,7 +143,7 @@ class MainActivity : AppCompatActivity() {
         val findRightBtn = Button(this).apply {
             text = "Find Right Bud"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(12, 0, 0, 0)
+                setMargins(10, 0, 0, 0)
             }
             setOnClickListener {
                 Toast.makeText(this@MainActivity, "Chiming RIGHT bud...", Toast.LENGTH_SHORT).show()
@@ -172,29 +159,71 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 20, 0, 0) }
+            ).apply { setMargins(0, 16, 0, 0) }
             setOnClickListener {
                 spatialEnabled = !spatialEnabled
                 text = AudioTools.setSpatialAndBass(spatialEnabled)
             }
         }
 
-        debugText = TextView(this).apply {
-            text = "Waiting for AirPods 4 (0x1920)..."
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#8B949E"))
-            setPadding(0, 36, 0, 0)
+        val btSwitchBtn = Button(this).apply {
+            text = "Quick Bluetooth Switcher (Mac ↔ Moto)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 12, 0, 0) }
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            }
         }
+
+        audioCard.addView(findRow)
+        audioCard.addView(spatialBtn)
+        audioCard.addView(btSwitchBtn)
 
         root.addView(modelTitle)
         root.addView(statusBadge)
         root.addView(cardsRow)
-        root.addView(toolsHeader)
-        root.addView(findRow)
-        root.addView(spatialBtn)
-        root.addView(debugText)
-        setContentView(root)
+        root.addView(smartCard)
+        root.addView(audioCard)
+
+        scroll.addView(root)
+        setContentView(scroll)
+    }
+
+    private fun createSectionCard(header: String): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 28, 32, 28)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1A1A24"))
+                cornerRadius = 36f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 28, 0, 0) }
+        }
+        val title = TextView(this).apply {
+            text = header
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8E929B"))
+            setPadding(0, 0, 0, 16)
+        }
+        box.addView(title)
+        return box
+    }
+
+    private fun createSwitchRow(label: String, initial: Boolean, onChange: (Boolean) -> Unit): Switch {
+        return Switch(this).apply {
+            text = label
+            isChecked = initial
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(0, 14, 0, 14)
+            setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
+        }
     }
 
     private fun createBatteryCard(label: String): Pair<LinearLayout, BatteryCardViews> {
@@ -207,7 +236,7 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = 36f
             }
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(10, 0, 10, 0)
+                setMargins(8, 0, 8, 0)
             }
         }
 
@@ -250,7 +279,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateUi(s: AirPodsState) {
         modelTitle.text = "Vinay's ${s.modelName}"
-        statusBadge.text = "Live • RSSI ${s.rssi} dBm • Hits: $hitCount"
+        statusBadge.text = "Live • RSSI ${s.rssi} dBm • Hits: ${AirPodsMonitorService.hitCount}"
         statusBadge.setTextColor(Color.parseColor("#4ADE80"))
 
         val leftLabel = buildString {
@@ -265,8 +294,6 @@ class MainActivity : AppCompatActivity() {
         bindCard(leftCard, s.leftBattery, s.leftCharging, leftLabel)
         bindCard(rightCard, s.rightBattery, s.rightCharging, rightLabel)
         bindCard(caseCard, s.caseBattery, s.caseCharging, if (s.caseCharging) "Charging" else "Standby")
-
-        debugText.text = "Model: 0x${s.modelHex}\nRaw: ${s.rawHex}"
     }
 
     private fun bindCard(c: BatteryCardViews, pct: Int, charging: Boolean, stateLabel: String) {
@@ -283,83 +310,47 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        startBleScan()
+        AirPodsMonitorService.onStateUpdate = { updateUi(it) }
+        AirPodsMonitorService.latestState?.let { updateUi(it) }
+        if (monitorSwitch.isChecked) {
+            startMonitorIfPermitted()
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        stopBleScan()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        AudioTools.release()
+        AirPodsMonitorService.onStateUpdate = null
     }
 
     override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(req, perms, res)
-        if (req == 201 && res.all { it == PackageManager.PERMISSION_GRANTED }) {
-            startBleScan()
+        if (req == 301) {
+            startMonitorIfPermitted()
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startBleScan() {
+    private fun startMonitorIfPermitted() {
         val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms.add(Manifest.permission.BLUETOOTH_SCAN)
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
         val missing = perms.filter {
             ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 201)
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 301)
             return
         }
 
-        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val adapter = bm.adapter ?: return
-        val scanner = adapter.bluetoothLeScanner ?: return
-
-        if (!isScanning) {
-            val mfgData = ByteArray(AirPodsBleParser.MESSAGE_LENGTH).apply {
-                this[0] = 0x07.toByte()
-                this[1] = 25.toByte()
-            }
-            val mfgMask = ByteArray(AirPodsBleParser.MESSAGE_LENGTH).apply {
-                this[0] = 1
-                this[1] = 1
-            }
-            val filter = ScanFilter.Builder()
-                .setManufacturerData(AirPodsBleParser.APPLE_COMPANY_ID, mfgData, mfgMask)
-                .build()
-
-            val filterList = if (adapter.isOffloadedFilteringSupported) listOf(filter) else emptyList()
-            val reportDelayMs = if (adapter.isOffloadedScanBatchingSupported) 500L else 0L
-
-            val settings = ScanSettings.Builder()
-                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-                .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-                .setReportDelay(reportDelayMs)
-                .build()
-
-            scanner.startScan(filterList, settings, scanCallback)
-            isScanning = true
-            mainHandler.postDelayed(flushRunnable, 500L)
+        if (!AirPodsMonitorService.isRunning) {
+            val intent = Intent(this, AirPodsMonitorService::class.java)
+            ContextCompat.startForegroundService(this, intent)
+            statusBadge.text = "Background monitor active"
+            statusBadge.setTextColor(Color.parseColor("#4ADE80"))
         }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopBleScan() {
-        if (!isScanning) return
-        isScanning = false
-        mainHandler.removeCallbacks(flushRunnable)
-        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        try {
-            bm.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
-        } catch (_: Exception) {}
     }
 }
