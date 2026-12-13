@@ -64,11 +64,11 @@ object AudioTools {
 
             virtualizer?.apply {
                 if (strengthSupported) setStrength(if (enabled) 850.toShort() else 0.toShort())
-                this.enabled = enabled
+                setEnabled(enabled)
             }
             bassBoost?.apply {
                 if (strengthSupported) setStrength(if (enabled) 550.toShort() else 0.toShort())
-                this.enabled = enabled
+                setEnabled(enabled)
             }
             if (enabled) "Spatial Wide + Bass Boost: ON" else "Spatial Wide + Bass Boost: OFF"
         } catch (e: Exception) {
