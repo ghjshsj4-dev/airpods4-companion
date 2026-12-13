@@ -33,8 +33,7 @@ class MainActivity : AppCompatActivity() {
 
     private var isScanning = false
     private var totalBleCount = 0
-    private var appleBleCount = 0
-    private val recentApple = LinkedHashMap<String, String>()
+    private val nearbyDevices = LinkedHashMap<String, String>()
 
     private data class BatteryCardViews(
         val percent: TextView,
@@ -43,21 +42,34 @@ class MainActivity : AppCompatActivity() {
     )
 
     private val scanCallback = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             totalBleCount++
-            val data = result.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
-            if (data != null) {
-                appleBleCount++
-                val hex = data.joinToString(" ") { "%02X".format(it) }
-                val typeHex = "%02X".format(data[0])
-                recentApple["$typeHex (len=${data.size})"] = "RSSI ${result.rssi}: $hex"
-
-                val state = AirPodsBleParser.parse(data, result.rssi)
+            val record = result.scanRecord
+            val appleData = record?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID)
+            if (appleData != null) {
+                val state = AirPodsBleParser.parse(appleData, result.rssi)
                 if (state != null) {
                     runOnUiThread { updateUi(state) }
                 }
             }
-            if (totalBleCount % 5 == 0 || data != null) {
+
+            if (result.rssi >= -72) {
+                val mfg = record?.manufacturerSpecificData
+                val mfgStr = if (mfg != null && mfg.size() > 0) {
+                    val id = mfg.keyAt(0)
+                    val bytes = mfg.valueAt(0)
+                    "ID=0x%04X len=%d [%s]".format(
+                        id, bytes.size, bytes.take(12).joinToString(" ") { "%02X".format(it) }
+                    )
+                } else {
+                    "NoMfgData"
+                }
+                val name = result.device?.name ?: record?.deviceName ?: "Unnamed"
+                val addr = result.device?.address ?: "?"
+                nearbyDevices[addr] = "${result.rssi}dBm | $name | $mfgStr"
+                runOnUiThread { updateDebug() }
+            } else if (totalBleCount % 10 == 0) {
                 runOnUiThread { updateDebug() }
             }
         }
@@ -85,7 +97,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         statusBadge = TextView(this).apply {
-            text = "Open case lid or wear AirPods nearby..."
+            text = "Hold open AirPods 4 case right next to phone..."
             textSize = 14f
             setTextColor(Color.parseColor("#9BA1A6"))
             setPadding(0, 8, 0, 36)
@@ -108,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         cardsRow.addView(cView)
 
         debugText = TextView(this).apply {
-            text = "Scanning BLE..."
+            text = "Scanning (Legacy + BLE 5 Extended)..."
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor("#8B949E"))
@@ -184,9 +196,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDebug() {
         val lines = StringBuilder()
-        lines.append("BLE packets: $totalBleCount | Apple: $appleBleCount\n\n")
-        for ((k, v) in recentApple.entries.take(6)) {
-            lines.append("[$k] $v\n")
+        lines.append("Total BLE: $totalBleCount | Close devices (>=-72dBm): ${nearbyDevices.size}\n\n")
+        for ((_, v) in nearbyDevices.entries.take(8)) {
+            lines.append("$v\n\n")
         }
         debugText.text = lines.toString()
     }
@@ -233,6 +245,8 @@ class MainActivity : AppCompatActivity() {
         if (!isScanning) {
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setLegacy(false)
+                .setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
                 .build()
             scanner.startScan(null, settings, scanCallback)
             isScanning = true
