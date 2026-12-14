@@ -57,7 +57,7 @@ class AirPodsMonitorService : Service() {
             if (!isScanning) return
             val bm = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
             try { bm.adapter?.bluetoothLeScanner?.flushPendingScanResults(scanCallback) } catch (_: Exception) {}
-            handler.postDelayed(this, 100L)
+            handler.postDelayed(this, 250L)
         }
     }
 
@@ -104,7 +104,7 @@ class AirPodsMonitorService : Service() {
     override fun onDestroy() { handler.removeCallbacks(watchdogRunnable); stopBleScan(); isRunning = false; super.onDestroy() }
 
     private fun handleResult(r: ScanResult) {
-        if (r.rssi < -72) return
+        if (r.rssi < -85) return
         val data = r.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
         val parsed = AirPodsBleParser.parse(data, r.rssi) ?: return
         if (parsed.modelHex != "1920") return
@@ -142,7 +142,7 @@ class AirPodsMonitorService : Service() {
             MediaAction.PAUSE -> sendKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE)
             MediaAction.PLAY -> {
                 sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY)
-                handler.postDelayed({ if (!am.isMusicActive) sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }, 350L)
+                handler.postDelayed({ if (!am.isMusicActive) sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }, 500L)
             }
             MediaAction.NONE -> {}
         }
@@ -151,7 +151,9 @@ class AirPodsMonitorService : Service() {
     private fun sendKey(am: AudioManager, code: Int) {
         val t = SystemClock.uptimeMillis()
         am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
-        am.dispatchMediaKeyEvent(KeyEvent(t, t + 25L, KeyEvent.ACTION_UP, code, 0))
+        handler.postDelayed({
+            am.dispatchMediaKeyEvent(KeyEvent(t + 200L, t + 200L, KeyEvent.ACTION_UP, code, 0))
+        }, 100L)
     }
 
     private fun handleLidPopup(raw: AirPodsState) {
@@ -198,10 +200,10 @@ class AirPodsMonitorService : Service() {
         val mask = ByteArray(AirPodsBleParser.MESSAGE_LENGTH).apply { this[0] = 1; this[1] = 1 }
         val filter = ScanFilter.Builder().setManufacturerData(AirPodsBleParser.APPLE_COMPANY_ID, mfg, mask).build()
         val filters = if (adapter.isOffloadedFilteringSupported) listOf(filter) else emptyList()
-        val settings = ScanSettings.Builder().setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE).setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT).setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 100L else 0L).build()
+        val settings = ScanSettings.Builder().setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE).setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT).setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 250L else 0L).build()
         scanner.startScan(filters, settings, scanCallback)
         isScanning = true; scanStartedMs = System.currentTimeMillis()
-        handler.postDelayed(flushRunnable, 100L)
+        handler.postDelayed(flushRunnable, 250L)
     }
 
     @SuppressLint("MissingPermission")

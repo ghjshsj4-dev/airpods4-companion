@@ -6,6 +6,8 @@ class PlayPauseEngine {
     private var lastCount: Int? = null
     private var pausedByUsAtMs: Long = 0L
     private var lastActionAtMs: Long = 0L
+    private var pendingPauseTarget: Int? = null
+    private var pendingPauseNanos: Long = 0L
 
     fun evaluate(
         inEarCount: Int,
@@ -14,34 +16,41 @@ class PlayPauseEngine {
         nowMs: Long = System.currentTimeMillis()
     ): MediaAction {
         val prev = lastCount
-        if (prev == null) {
-            lastCount = inEarCount
-            return MediaAction.NONE
-        }
-
-        // Ignore brief sensor/audio-buffer settle window right after we trigger pause/play
-        if (nowMs - lastActionAtMs < 600L) return MediaAction.NONE
-
-        if (inEarCount == prev) return MediaAction.NONE
+        if (prev == null) { lastCount = inEarCount; return MediaAction.NONE }
+        if (nowMs - lastActionAtMs < 1000L) return MediaAction.NONE
 
         val wasPausedByUs = pausedByUsAtMs > 0L && (nowMs - pausedByUsAtMs) <= 300_000L
 
-        // Bud removed (2->1, 2->0, or 1->0)
+        val pPause = pendingPauseTarget
+        if (pPause != null) {
+            if (inEarCount <= pPause) {
+                if (timestampNanos != pendingPauseNanos) {
+                    lastCount = inEarCount; pendingPauseTarget = null
+                    if (isMusicActive) {
+                        pausedByUsAtMs = nowMs; lastActionAtMs = nowMs
+                        return MediaAction.PAUSE
+                    }
+                }
+                return MediaAction.NONE
+            } else {
+                pendingPauseTarget = null
+            }
+        }
+
+        if (inEarCount == prev) return MediaAction.NONE
+
         if (inEarCount < prev) {
-            lastCount = inEarCount
             if (isMusicActive) {
-                pausedByUsAtMs = nowMs
-                lastActionAtMs = nowMs
-                return MediaAction.PAUSE
+                pendingPauseTarget = inEarCount; pendingPauseNanos = timestampNanos
+            } else {
+                lastCount = inEarCount
             }
             return MediaAction.NONE
         }
 
-        // Bud re-inserted (0->1, 0->2, or 1->2)
         lastCount = inEarCount
         if (wasPausedByUs && !isMusicActive) {
-            pausedByUsAtMs = 0L
-            lastActionAtMs = nowMs
+            pausedByUsAtMs = 0L; lastActionAtMs = nowMs
             return MediaAction.PLAY
         }
         return MediaAction.NONE
