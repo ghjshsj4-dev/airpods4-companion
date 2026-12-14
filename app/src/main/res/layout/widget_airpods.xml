@@ -13,7 +13,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="ViPods"
-        android:textColor="#00FF66"
+        android:textColor="#F8FAFC"
         android:textSize="13sp"
         android:textStyle="bold" />
 
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="L: --"
-            android:textColor="#4ADE80"
+            android:textColor="#F8FAFC"
             android:textSize="15sp"
             android:textStyle="bold" />
 
@@ -39,7 +39,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="R: --"
-            android:textColor="#4ADE80"
+            android:textColor="#F8FAFC"
             android:textSize="15sp"
             android:textStyle="bold" />
 
