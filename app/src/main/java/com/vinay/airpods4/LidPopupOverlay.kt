@@ -1,89 +1,118 @@
 package com.vinay.airpods4
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.*
-import android.provider.Settings
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import android.widget.*
 
 object LidPopupOverlay {
-    private var currentView: View? = null
-    private var currentCard: View? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private val dismissRunnable = Runnable { dismissInternal() }
-    private var appContext: Context? = null
+    private var activeView: View? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dismissTask: Runnable? = null
 
     fun show(context: Context, state: AirPodsState) {
-        if (!Settings.canDrawOverlays(context)) return
-        appContext = context.applicationContext
-        handler.post {
-            removeNow()
+        mainHandler.post {
+            dismiss(context)
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val container = FrameLayout(context).apply { setPadding(36, 0, 36, 64) }
+            val hex = context.getSharedPreferences(AirPodsMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("ui_accent_hex", "#00FF66") ?: "#00FF66"
+            val accent = Color.parseColor(hex)
+            val stroke = Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent))
+            val btnBg = Color.argb(32, Color.red(accent), Color.green(accent), Color.blue(accent))
+            val muted = Color.parseColor("#64748B")
+
             val card = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(44, 40, 44, 36)
+                orientation = LinearLayout.VERTICAL
+                setPadding(48, 40, 48, 40)
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#F51C1C26")); cornerRadius = 56f
-                    setStroke(2, Color.parseColor("#40FFFFFF"))
+                    setColor(Color.parseColor("#0B1015"))
+                    cornerRadius = 52f
+                    setStroke(3, stroke)
                 }
-                elevation = 24f; translationY = 700f; alpha = 0f
+                translationY = 600f
+                alpha = 0f
             }
-            card.addView(TextView(context).apply { text = "ViPods • ${state.modelName}"; textSize = 20f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE) })
-            val charges = if (state.caseBattery >= 0) " • ~${"%.1f".format(state.caseBattery / 20.0)} charges left" else ""
-            card.addView(TextView(context).apply { text = "Connected$charges"; textSize = 13f; setTextColor(Color.parseColor("#4ADE80")); setPadding(0, 6, 0, 26) })
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; weightSum = 3f; layoutParams = LinearLayout.LayoutParams(-1, -2) }
-            row.addView(makeCol(context, "LEFT", state.leftBattery, state.leftCharging))
-            row.addView(makeCol(context, "RIGHT", state.rightBattery, state.rightCharging))
-            row.addView(makeCol(context, "CASE", state.caseBattery, state.caseCharging))
-            card.addView(row)
-            card.addView(Button(context).apply {
-                text = "Done"; setTextColor(Color.WHITE)
-                background = GradientDrawable().apply { setColor(Color.parseColor("#33FFFFFF")); cornerRadius = 40f }
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 26, 0, 0) }
-                setOnClickListener { dismissInternal() }
+
+            // Header with ViPods logo
+            val hdr = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val logo = FrameLayout(context).apply {
+                layoutParams = LinearLayout.LayoutParams(84, 84).apply { marginEnd = 20 }
+                background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 20f; setStroke(2, accent) }
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_launcher_foreground); setPadding(4, 4, 4, 4) })
+            }
+            val tCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            tCol.addView(TextView(context).apply {
+                text = "ViPods"; textSize = 20f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(accent)
             })
-            container.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            val charges = if (state.caseBattery >= 0) " • ~${"%.1f".format(state.caseBattery / 20.0)} charges left" else ""
+            tCol.addView(TextView(context).apply {
+                text = "${state.modelName}$charges"; textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(muted)
+            })
+            hdr.addView(logo); hdr.addView(tCol)
+            card.addView(hdr)
+
+            // Battery row
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28; bottomMargin = 24 }
+            }
+            fun col(lbl: String, pct: Int, chg: Boolean) = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = 8; marginEnd = 8 }
+                addView(TextView(context).apply { text = lbl; textSize = 11f; typeface = Typeface.MONOSPACE; setTextColor(muted) })
+                addView(TextView(context).apply {
+                    text = if (pct < 0) "--%" else if (chg) "⚡$pct%" else "$pct%"
+                    textSize = 22f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(if (pct < 0) muted else accent)
+                    setPadding(0, 8, 0, 8)
+                })
+                addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100; progress = pct.coerceAtLeast(0); progressTintList = ColorStateList.valueOf(accent)
+                    layoutParams = LinearLayout.LayoutParams(-1, 10)
+                })
+            }
+            row.addView(col("LEFT", state.leftBattery, state.leftCharging))
+            row.addView(col("RIGHT", state.rightBattery, state.rightCharging))
+            row.addView(col("CASE", state.caseBattery, state.caseCharging))
+            card.addView(row)
+
+            // Done button
+            card.addView(TextView(context).apply {
+                text = "DONE"; textSize = 12f; gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextColor(accent); setPadding(0, 22, 0, 22)
+                background = GradientDrawable().apply { setColor(btnBg); cornerRadius = 24f; setStroke(2, stroke) }
+                setOnClickListener { animateDismiss(context) }
+            })
+
             val params = WindowManager.LayoutParams(
-                -1, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.BOTTOM }
+            ).apply { gravity = Gravity.BOTTOM; y = 72 }
+
             try {
-                wm.addView(container, params)
-                currentView = container; currentCard = card
-                card.post {
-                    card.animate().translationY(0f).alpha(1f).setDuration(420L)
-                        .setInterpolator(DecelerateInterpolator(2.2f)).start()
-                }
-                handler.postDelayed(dismissRunnable, 6000L)
+                wm.addView(card, params)
+                activeView = card
+                card.animate().translationY(0f).alpha(1f).setDuration(300L).setInterpolator(DecelerateInterpolator()).start()
+                dismissTask = Runnable { animateDismiss(context) }
+                mainHandler.postDelayed(dismissTask!!, 6500L)
             } catch (_: Exception) {}
         }
     }
 
-    private fun makeCol(ctx: Context, label: String, pct: Int, chg: Boolean) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(8, 0, 8, 0) }
-        addView(TextView(ctx).apply { text = label; textSize = 11f; setTextColor(Color.parseColor("#9BA1A6")) })
-        addView(TextView(ctx).apply {
-            text = if (pct < 0) "--" else if (chg) "⚡$pct%" else "$pct%"
-            textSize = 22f; setTypeface(null, Typeface.BOLD); setTextColor(Color.WHITE); setPadding(0, 8, 0, 8)
-        })
-        addView(ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = pct.coerceAtLeast(0); layoutParams = LinearLayout.LayoutParams(-1, 12) })
+    private fun animateDismiss(context: Context) {
+        val v = activeView ?: return
+        dismissTask?.let { mainHandler.removeCallbacks(it) }; dismissTask = null
+        v.animate().translationY(600f).alpha(0f).setDuration(220L).withEndAction { dismiss(context) }.start()
     }
 
-    private fun dismissInternal() {
-        handler.removeCallbacks(dismissRunnable)
-        val c = currentCard ?: return removeNow()
-        c.animate().translationY(600f).alpha(0f).setDuration(240L).withEndAction { removeNow() }.start()
-    }
-
-    private fun removeNow() {
-        val v = currentView ?: return
-        currentView = null; currentCard = null
-        try { (appContext?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.removeView(v) } catch (_: Exception) {}
+    fun dismiss(context: Context) {
+        dismissTask?.let { mainHandler.removeCallbacks(it) }; dismissTask = null
+        val v = activeView ?: return; activeView = null
+        try { (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Exception) {}
     }
 }
