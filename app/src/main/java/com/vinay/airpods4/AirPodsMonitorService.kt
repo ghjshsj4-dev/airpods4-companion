@@ -11,6 +11,8 @@ import android.os.*
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import java.text.SimpleDateFormat
+import java.util.*
 
 class AirPodsMonitorService : Service() {
     companion object {
@@ -23,13 +25,12 @@ class AirPodsMonitorService : Service() {
         const val KEY_AUTO_PAUSE = "auto_pause_enabled"
         const val KEY_LID_POPUP = "lid_popup_enabled"
         const val KEY_CHARGE_ALERTS = "charge_alerts_enabled"
-        const val KEY_IRK_HEX = "ble_irk_hex"
-        const val KEY_ENC_HEX = "ble_enc_hex"
         @Volatile var isRunning = false
         @Volatile var latestState: AirPodsState? = null
         @Volatile var hitCount = 0
         @Volatile var lastKnownCaseBattery = -1
-        var onStateUpdate: ((AirPodsState) -> Unit)? = null
+        val debugLog = ArrayDeque<String>()
+        var onStateUpdate: ((AirPodsState?) -> Unit)? = null
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -43,6 +44,7 @@ class AirPodsMonitorService : Service() {
     private var notifiedLowCase = false
     private var lastUiSignature = ""
     private var lastUiUpdateMs = 0L
+    private var lastLoggedStatus = ""
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(t: Int, r: ScanResult) = handleResult(r)
@@ -63,13 +65,19 @@ class AirPodsMonitorService : Service() {
         override fun run() {
             if (!isRunning) return
             val now = System.currentTimeMillis()
+            if (latestState != null && now - lastPacketMs > 15_000L) {
+                latestState = null; lastUiSignature = ""; lastLoggedStatus = ""
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(null))
+                AirPodsWidgetProvider.updateAll(this@AirPodsMonitorService, AirPodsState("AirPods 4", "1920", -1, -1, -1, false, false, false, false, false, false, 0, ""))
+                handler.post { onStateUpdate?.invoke(null) }
+            }
             val stale = isScanning && (now - lastPacketMs > 15_000L) && (now - scanStartedMs > 15_000L)
             val aged = isScanning && (now - scanStartedMs > 12 * 60_000L)
             if (stale || aged) {
                 stopBleScan()
                 handler.postDelayed({ if (isRunning) startBleScan() }, 300L)
             }
-            handler.postDelayed(this, 10_000L)
+            handler.postDelayed(this, 5_000L)
         }
     }
 
@@ -78,19 +86,18 @@ class AirPodsMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "AirPods 4 Live Battery", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
-        nm.createNotificationChannel(NotificationChannel(ALERT_CHANNEL_ID, "AirPods 4 Charge Alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "ViPods Live Battery", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        nm.createNotificationChannel(NotificationChannel(ALERT_CHANNEL_ID, "ViPods Charge Alerts", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         isRunning = true
         val n = buildNotif(latestState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else startForeground(NOTIF_ID, n)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        else startForeground(NOTIF_ID, n)
         startBleScan()
         handler.removeCallbacks(watchdogRunnable)
-        handler.postDelayed(watchdogRunnable, 10_000L)
+        handler.postDelayed(watchdogRunnable, 5_000L)
         return START_STICKY
     }
 
@@ -99,27 +106,20 @@ class AirPodsMonitorService : Service() {
     private fun handleResult(r: ScanResult) {
         if (r.rssi < -72) return
         val data = r.scanRecord?.getManufacturerSpecificData(AirPodsBleParser.APPLE_COMPANY_ID) ?: return
-        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val irkBytes = BleKeyCrypto.parseHexKey(prefs.getString(KEY_IRK_HEX, null))
-        val encBytes = BleKeyCrypto.parseHexKey(prefs.getString(KEY_ENC_HEX, null))
-        val irkOk = irkBytes != null && BleKeyCrypto.matchesIrk(r.device?.address, irkBytes)
-        if (irkBytes != null && !irkOk) return
-        val parsed = AirPodsBleParser.parse(data, r.rssi, encBytes, irkOk) ?: return
+        val parsed = AirPodsBleParser.parse(data, r.rssi) ?: return
         if (parsed.modelHex != "1920") return
 
         if (parsed.caseBattery >= 0) lastKnownCaseBattery = parsed.caseBattery
         val state = if (parsed.caseBattery < 0 && lastKnownCaseBattery >= 0) parsed.copy(caseBattery = lastKnownCaseBattery) else parsed
-        lastPacketMs = System.currentTimeMillis()
-        hitCount++; latestState = state
+        lastPacketMs = System.currentTimeMillis(); hitCount++; latestState = state
 
         handleInEar(state, r.timestampNanos)
         handleLidPopup(parsed)
         handleBatteryAlerts(state)
 
         val sig = "${state.leftBattery}:${state.rightBattery}:${state.caseBattery}:${state.leftCharging}:${state.rightCharging}:${state.caseCharging}"
-        val now = System.currentTimeMillis()
-        if (sig != lastUiSignature || now - lastUiUpdateMs >= 5000L) {
-            lastUiSignature = sig; lastUiUpdateMs = now
+        if (sig != lastUiSignature || lastPacketMs - lastUiUpdateMs >= 5000L) {
+            lastUiSignature = sig; lastUiUpdateMs = lastPacketMs
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(state))
             AirPodsWidgetProvider.updateAll(this, state)
         }
@@ -127,9 +127,18 @@ class AirPodsMonitorService : Service() {
     }
 
     private fun handleInEar(s: AirPodsState, timestampNanos: Long) {
-        if (!getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_PAUSE, true)) return
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        when (playPauseEngine.evaluate(s.inEarCount, timestampNanos, am.isMusicActive)) {
+        val autoOn = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_PAUSE, true)
+        val act = if (autoOn) playPauseEngine.evaluate(s.inEarCount, timestampNanos, am.isMusicActive) else MediaAction.NONE
+        val b5 = s.rawHex.split(" ").getOrNull(5) ?: "??"
+        val key = "$b5:${s.leftInEar}:${s.rightInEar}:$act"
+        if (key != lastLoggedStatus) {
+            lastLoggedStatus = key
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            val line = "$ts B5=$b5 L:${if (s.leftInEar) "IN" else "OUT"} R:${if (s.rightInEar) "IN" else "OUT"} [${if (act == MediaAction.NONE) (if (am.isMusicActive) "PLAYING" else "IDLE") else act.name}]"
+            synchronized(debugLog) { debugLog.addFirst(line); while (debugLog.size > 6) debugLog.removeLast() }
+        }
+        when (act) {
             MediaAction.PAUSE -> sendKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE)
             MediaAction.PLAY -> {
                 sendKey(am, KeyEvent.KEYCODE_MEDIA_PLAY)
@@ -162,32 +171,22 @@ class AirPodsMonitorService : Service() {
         val bothFull = s.leftBattery == 100 && s.rightBattery == 100 && (s.leftCharging || s.rightCharging)
         if (bothFull && !notifiedFull) {
             notifiedFull = true
-            nm.notify(FULL_ALERT_ID, NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_headset)
-                .setContentTitle("AirPods 4 Fully Charged")
-                .setContentText("Both earbuds are at 100%.").setAutoCancel(true).build())
+            nm.notify(FULL_ALERT_ID, NotificationCompat.Builder(this, ALERT_CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_headset).setContentTitle("ViPods • Fully Charged").setContentText("Both earbuds are at 100%.").setAutoCancel(true).build())
         } else if (s.leftBattery in 0..90 || s.rightBattery in 0..90) { notifiedFull = false }
-
         val lowCase = s.caseBattery in 1..20 && !s.caseCharging && (s.leftCharging || s.rightCharging)
         if (lowCase && !notifiedLowCase) {
             notifiedLowCase = true
-            nm.notify(LOW_CASE_ALERT_ID, NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_headset)
-                .setContentTitle("Charge AirPods 4 Case Soon")
-                .setContentText("Case battery is down to ${s.caseBattery}%.").setAutoCancel(true).build())
+            nm.notify(LOW_CASE_ALERT_ID, NotificationCompat.Builder(this, ALERT_CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_headset).setContentTitle("ViPods • Low Case Battery").setContentText("Case is down to ${s.caseBattery}%.").setAutoCancel(true).build())
         } else if (s.caseBattery > 25 || s.caseCharging) { notifiedLowCase = false }
     }
 
     private fun buildNotif(s: AirPodsState?): Notification {
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val txt = if (s == null) "Listening for AirPods 4..." else {
+        val txt = if (s == null) "OFFLINE // Disconnected" else {
             val f = { p: Int, c: Boolean -> if (p < 0) "--" else "${if (c) "⚡" else ""}$p%" }
             "L: ${f(s.leftBattery, s.leftCharging)}  •  R: ${f(s.rightBattery, s.rightCharging)}  •  Case: ${f(s.caseBattery, s.caseCharging)}"
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_headset)
-            .setContentTitle(if (s == null) "ViPods" else "ViPods • ${s.modelName}")
-            .setContentText(txt).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).build()
+        return NotificationCompat.Builder(this, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_headset).setContentTitle(if (s == null) "ViPods" else "ViPods • ${s.modelName}").setContentText(txt).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(pi).build()
     }
 
     @SuppressLint("MissingPermission")
@@ -199,15 +198,9 @@ class AirPodsMonitorService : Service() {
         val mask = ByteArray(AirPodsBleParser.MESSAGE_LENGTH).apply { this[0] = 1; this[1] = 1 }
         val filter = ScanFilter.Builder().setManufacturerData(AirPodsBleParser.APPLE_COMPANY_ID, mfg, mask).build()
         val filters = if (adapter.isOffloadedFilteringSupported) listOf(filter) else emptyList()
-        val settings = ScanSettings.Builder()
-            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-            .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
-            .setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 100L else 0L).build()
+        val settings = ScanSettings.Builder().setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES).setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE).setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT).setReportDelay(if (adapter.isOffloadedScanBatchingSupported) 100L else 0L).build()
         scanner.startScan(filters, settings, scanCallback)
-        isScanning = true
-        scanStartedMs = System.currentTimeMillis()
+        isScanning = true; scanStartedMs = System.currentTimeMillis()
         handler.postDelayed(flushRunnable, 100L)
     }
 
