@@ -141,8 +141,10 @@ class BatterySparklineView(context: Context) : View(context) {
     private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#64748B"); textSize = 24f; typeface = Typeface.MONOSPACE }
 
     fun pushSample(l: Int, r: Int, c: Int) {
+        if (l < 0 || r < 0) return
+        val safeC = if (c >= 0) c else (casePts.lastOrNull() ?: 0)
         if (leftPts.lastOrNull() == l && rightPts.lastOrNull() == r && casePts.lastOrNull() == c && leftPts.size > 1) return
-        leftPts.add(l.coerceIn(0, 100)); rightPts.add(r.coerceIn(0, 100)); casePts.add(c.coerceIn(0, 100))
+        leftPts.add(l.coerceIn(0, 100)); rightPts.add(r.coerceIn(0, 100)); casePts.add(safeC.coerceIn(0, 100))
         if (leftPts.size > 30) { leftPts.removeAt(0); rightPts.removeAt(0); casePts.removeAt(0) }
         invalidate()
     }

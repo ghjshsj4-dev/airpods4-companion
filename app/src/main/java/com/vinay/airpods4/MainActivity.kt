@@ -34,6 +34,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var radarView: SonarRadarView
     private lateinit var radarDist: TextView
     private lateinit var radarDbm: TextView
+    private lateinit var radarBar: ProgressBar
+    private lateinit var volGuard: TextView
+    private lateinit var sleepStatus: TextView
+    private var sleepTimer: CountDownTimer? = null
     private lateinit var debugView: TextView
     private val pages = mutableListOf<View>()
     private val navBtns = mutableListOf<TextView>()
@@ -55,8 +59,8 @@ class MainActivity : AppCompatActivity() {
         ensurePermissionsAndStart()
     }
 
-    override fun onResume() { super.onResume(); updateUi(AirPodsMonitorService.latestState) }
-    override fun onDestroy() { pulseAnim?.cancel(); AirPodsMonitorService.onStateUpdate = null; super.onDestroy() }
+    override fun onResume() { super.onResume(); updateVolGuard(); updateUi(AirPodsMonitorService.latestState) }
+    override fun onDestroy() { pulseAnim?.cancel(); sleepTimer?.cancel(); AirPodsMonitorService.onStateUpdate = null; super.onDestroy() }
 
     private fun buildUi() {
         val prefs = getSharedPreferences(AirPodsMonitorService.PREFS_NAME, MODE_PRIVATE)
@@ -101,7 +105,18 @@ class MainActivity : AppCompatActivity() {
         chartCard.addView(TextView(this).apply {
             text = "Solid: Left   •   Dashed: Right   •   Dim: Case"; textSize = 10f; gravity = Gravity.CENTER; setTextColor(muted); setPadding(0, 10, 0, 0)
         })
-        podsCol.addView(ringRow); podsCol.addView(metaLine); podsCol.addView(chartCard)
+        volGuard = TextView(this).apply { text = "Safe Listening"; textSize = 11f; gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; setTextColor(muted); setPadding(0, 0, 0, 6) }
+        val sleepCard = makeSection("SLEEP TIMER (AUTO-PAUSE)")
+        sleepStatus = TextView(this).apply { text = "Off"; textSize = 14f; gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); setTextColor(white); setPadding(0, 0, 0, 12) }
+        val sleepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m", 0 to "Off").forEachIndexed { idx, (mins, lbl) ->
+            sleepRow.addView(makeBtn(lbl) { setSleepTimer(mins) }.apply {
+                textSize = 11f; setPadding(6, 18, 6, 18)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { if (idx < 4) marginEnd = 6 }
+            })
+        }
+        sleepCard.addView(sleepStatus); sleepCard.addView(sleepRow)
+        podsCol.addView(ringRow); podsCol.addView(metaLine); podsCol.addView(volGuard); podsCol.addView(chartCard); podsCol.addView(sleepCard)
         podsScroll.addView(podsCol)
 
         // TAB 2: RADAR
@@ -111,14 +126,25 @@ class MainActivity : AppCompatActivity() {
         radarView = SonarRadarView(this).apply { layoutParams = LinearLayout.LayoutParams(540, 540).apply { gravity = Gravity.CENTER_HORIZONTAL } }
         radarDist = TextView(this).apply { text = "Searching..."; textSize = 20f; gravity = Gravity.CENTER; setTypeface(Typeface.SANS_SERIF, Typeface.BOLD); setTextColor(white); setPadding(0, 14, 0, 4) }
         radarDbm = TextView(this).apply { text = "Signal: -- dBm"; textSize = 12f; gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; setTextColor(muted) }
-        radarCard.addView(radarView); radarCard.addView(radarDist); radarCard.addView(radarDbm)
+        radarBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0; progressTintList = ColorStateList.valueOf(white)
+            layoutParams = LinearLayout.LayoutParams(-1, 14).apply { topMargin = 16 }
+        }
+        radarCard.addView(radarView); radarCard.addView(radarDist); radarCard.addView(radarDbm); radarCard.addView(radarBar)
 
         val pingCard = makeSection("AUDIO LOCATOR")
         val pingRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         pingRow.addView(makeBtn("Ping Left") { AudioTools.playLocatorChime(1f, 0f); Toast.makeText(this, "Pinging LEFT bud", Toast.LENGTH_SHORT).show() }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = 10 } })
         pingRow.addView(makeBtn("Ping Right") { AudioTools.playLocatorChime(0f, 1f); Toast.makeText(this, "Pinging RIGHT bud", Toast.LENGTH_SHORT).show() }.apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
         pingCard.addView(pingRow)
-        radarCol.addView(radarCard); radarCol.addView(pingCard)
+        val careCard = makeSection("ACOUSTIC CARE & SOUND CHECK")
+        careCard.addView(makeBtn("Water / Dust Eject (165 Hz)") {
+            AudioTools.playWaterEject(); Toast.makeText(this, "Running 165 Hz eject pulse (6s)", Toast.LENGTH_SHORT).show()
+        })
+        careCard.addView(makeBtn("Stereo L/R Balance Check") {
+            AudioTools.playStereoCheck(); Toast.makeText(this, "Playing: Left → Right → Both", Toast.LENGTH_SHORT).show()
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 } })
+        radarCol.addView(radarCard); radarCol.addView(pingCard); radarCol.addView(careCard)
         radarScroll.addView(radarCol)
 
         // TAB 3: CONTROLS
@@ -243,7 +269,7 @@ class MainActivity : AppCompatActivity() {
             statusBadge.setTextColor(red)
             bindRing(leftRing, -1, false, "Offline", false); bindRing(rightRing, -1, false, "Offline", false); bindRing(caseRing, -1, false, "Offline", false)
             metaLine.text = "Open case or insert buds to connect"
-            radarView.updateSignal(null); radarDist.text = "Out of Range"; radarDbm.text = "Signal: -- dBm"
+            radarView.updateSignal(null); radarDist.text = "Out of Range"; radarDbm.text = "Signal: -- dBm  •  0%"; radarBar.progress = 0; updateVolGuard()
             debugView.text = "No active signal (disconnected)"; return
         }
         setPulse(true)
@@ -265,7 +291,10 @@ class MainActivity : AppCompatActivity() {
 
         radarView.updateSignal(s.rssi)
         radarDist.text = when { s.rssi >= -52 -> "Right Next to You (~0.5m)"; s.rssi >= -65 -> "Nearby (~1–2m)"; s.rssi >= -76 -> "Same Room (~3–5m)"; else -> "Far (~6m+)" }
-        radarDbm.text = "Signal: ${s.rssi} dBm • Live"
+        val sigPct = ((s.rssi + 90) * 100 / 55).coerceIn(5, 100)
+        radarDbm.text = "Signal: ${s.rssi} dBm  •  $sigPct%  •  Live"
+        ObjectAnimator.ofInt(radarBar, "progress", radarBar.progress, sigPct).setDuration(300L).start()
+        updateVolGuard()
         debugView.text = synchronized(AirPodsMonitorService.debugLog) { AirPodsMonitorService.debugLog.joinToString("\n") }.ifEmpty { "Waiting..." }
     }
 
@@ -274,6 +303,28 @@ class MainActivity : AppCompatActivity() {
         c.icon.animate().alpha(if (pct < 0) 0.3f else if (inEar || chg) 1f else 0.55f).translationY(if (inEar) -6f else 0f).setDuration(260L).start()
         if (pct < 0) { c.pct.text = "--%"; c.pct.setTextColor(muted); c.sub.text = label }
         else { c.pct.text = if (chg) "⚡$pct%" else "$pct%"; c.pct.setTextColor(if (pct <= 20) red else white); c.sub.text = if (chg) "Charging" else label }
+    }
+
+    private fun updateVolGuard() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val pct = (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100) / am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        if (pct > 80) { volGuard.text = "⚠ High Volume ($pct%) — Protect Ears"; volGuard.setTextColor(red) }
+        else { volGuard.text = "Safe Listening • Volume $pct%"; volGuard.setTextColor(muted) }
+    }
+
+    private fun setSleepTimer(mins: Int) {
+        sleepTimer?.cancel(); sleepTimer = null
+        if (mins <= 0) { sleepStatus.text = "Off"; return }
+        sleepTimer = object : CountDownTimer(mins * 60_000L, 1000L) {
+            override fun onTick(ms: Long) { sleepStatus.text = "Pausing in %02d:%02d".format(ms / 60_000L, (ms / 1000L) % 60L) }
+            override fun onFinish() {
+                sleepStatus.text = "Paused (Timer Done)"
+                val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                val t = SystemClock.uptimeMillis()
+                am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+                Handler(Looper.getMainLooper()).postDelayed({ am.dispatchMediaKeyEvent(KeyEvent(t + 200L, t + 200L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)) }, 100L)
+            }
+        }.start()
     }
 
     private fun ensurePermissionsAndStart() {

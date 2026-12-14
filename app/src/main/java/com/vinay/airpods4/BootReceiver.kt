@@ -1,0 +1,12 @@
+package com.vinay.airpods4
+
+import android.content.*
+import androidx.core.content.ContextCompat
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            try { ContextCompat.startForegroundService(context, Intent(context, AirPodsMonitorService::class.java)) } catch (_: Exception) {}
+        }
+    }
+}
