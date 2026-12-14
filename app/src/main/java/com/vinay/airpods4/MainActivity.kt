@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ViPodsV45Bridge.install(this)
         buildUi()
         AirPodsMonitorService.onStateUpdate = { s -> runOnUiThread { updateUi(s) } }
         updateUi(AirPodsMonitorService.latestState)
@@ -352,5 +353,10 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(rc, p, r)
         if (rc == 101 && r.all { it == PackageManager.PERMISSION_GRANTED }) ContextCompat.startForegroundService(this, Intent(this, AirPodsMonitorService::class.java))
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        ViPodsV45Bridge.onTouch(ev)
+        return super.dispatchTouchEvent(ev)
     }
 }
