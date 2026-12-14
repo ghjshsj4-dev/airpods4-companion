@@ -33,5 +33,15 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/airpods_widget_info" />
         </receiver>
+        <service
+            android:name=".ViPodsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_pod_case"
+            android:label="ViPods"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
