@@ -1,0 +1,5 @@
+<resources>
+    <string name="shortcut_radar">Open Radar</string>
+    <string name="shortcut_lab">Sound Lab</string>
+    <string name="shortcut_speak">Speak Battery</string>
+</resources>

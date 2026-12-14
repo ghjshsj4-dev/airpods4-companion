@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <shortcut android:shortcutId="open_radar" android:enabled="true" android:icon="@drawable/ic_pod_case" android:shortcutShortLabel="Open Radar">
+    <shortcut android:shortcutId="open_radar" android:enabled="true" android:icon="@drawable/ic_pod_case" android:shortcutShortLabel="@string/shortcut_radar">
         <intent android:action="android.intent.action.VIEW" android:targetPackage="com.vinay.airpods4" android:targetClass="com.vinay.airpods4.MainActivity">
             <extra android:name="tab" android:value="1" />
         </intent>
     </shortcut>
-    <shortcut android:shortcutId="open_lab" android:enabled="true" android:icon="@drawable/ic_pod_left" android:shortcutShortLabel="Sound Lab">
+    <shortcut android:shortcutId="open_lab" android:enabled="true" android:icon="@drawable/ic_pod_left" android:shortcutShortLabel="@string/shortcut_lab">
         <intent android:action="android.intent.action.VIEW" android:targetPackage="com.vinay.airpods4" android:targetClass="com.vinay.airpods4.MainActivity">
             <extra android:name="tab" android:value="2" />
         </intent>
     </shortcut>
-    <shortcut android:shortcutId="speak_bat" android:enabled="true" android:icon="@drawable/ic_pod_right" android:shortcutShortLabel="Speak Battery">
+    <shortcut android:shortcutId="speak_bat" android:enabled="true" android:icon="@drawable/ic_pod_right" android:shortcutShortLabel="@string/shortcut_speak">
         <intent android:action="android.intent.action.VIEW" android:targetPackage="com.vinay.airpods4" android:targetClass="com.vinay.airpods4.MainActivity">
             <extra android:name="speak" android:value="1" />
         </intent>
